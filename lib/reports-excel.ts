@@ -1053,27 +1053,29 @@ function tableHeaderRow(
   }));
 }
 
-function strCell(value: string, opts?: Partial<CellObject>): CellObject {
+type CellStyleOpts = Omit<CellObject, "value" | "type">;
+
+function strCell(value: string, opts?: CellStyleOpts): CellObject {
   return {
-    value,
-    type: String,
     borderColor: BORDER_LIGHT,
     borderStyle: "thin",
     alignVertical: "center",
     ...opts,
+    value,
+    type: String,
   };
 }
 
-function numCell(value: number, opts?: Partial<CellObject>): CellObject {
+function numCell(value: number, opts?: CellStyleOpts): CellObject {
   return {
-    value,
-    type: Number,
     format: INT_FORMAT,
     align: "right",
     borderColor: BORDER_LIGHT,
     borderStyle: "thin",
     alignVertical: "center",
     ...opts,
+    value,
+    type: Number,
   };
 }
 

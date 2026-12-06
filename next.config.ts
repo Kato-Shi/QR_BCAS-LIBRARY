@@ -17,9 +17,3 @@ const nextConfig: NextConfig = {
 };
 
 export default nextConfig;
-
-// Only initialize local Miniflare/workerd bindings when explicitly opted in via CLOUDFLARE_DEV=true
-// (standard `next dev` does not need workerd unless calling `getCloudflareContext()`).
-if (process.env.NODE_ENV === "development" && process.env.CLOUDFLARE_DEV === "true") {
-  void import("@opennextjs/cloudflare").then((m) => m.initOpenNextCloudflareForDev());
-}
