@@ -16,9 +16,11 @@ import {
   RefreshCw,
   Check,
   Sparkles,
+  Layers,
 } from "lucide-react";
 import PageHeader from "@/components/ui/page-header";
 import Modal, { ConfirmModal } from "@/components/ui/modal";
+import ShelfLocationsManager from "@/components/settings/shelf-locations-manager";
 import {
   DEFAULT_VIOLATION_RULES,
   getViolationPolicy,
@@ -41,12 +43,18 @@ import {
   suggestNextSchoolYear,
 } from "@/lib/supabase/school-years";
 import { getStaff, createStaff, deleteStaff, setStaffPassword } from "@/lib/supabase/staff";
+import { getShelfLocationsConfig } from "@/lib/supabase/shelf-locations";
+import { getBooks } from "@/lib/supabase/books";
+import { getClassifications } from "@/lib/supabase/classifications";
 import { getEffectiveSession } from "@/lib/client-session";
 import { ensureServerNow, getServerNow } from "@/lib/server-clock";
 import { canManageSettings, STAFF_RESTRICTED_MESSAGE } from "@/lib/permissions";
 import type {
+  BookWithClassification,
+  Classification,
   SchoolYear,
   SchoolYearSummary,
+  ShelfUnit,
   Staff,
   StaffRole,
   ViolationRule,
@@ -63,7 +71,7 @@ const BAN_DAY_PRESETS = [
 
 export default function SettingsPage() {
   const [session, setSession] = useState<{ role: StaffRole } | null>(null);
-  const [activeTab, setActiveTab] = useState<"violations" | "school-years" | "staff">("violations");
+  const [activeTab, setActiveTab] = useState<"violations" | "shelf-locations" | "school-years" | "staff">("violations");
 
   // Violation policy settings
   const [violationRules, setViolationRules] = useState<ViolationRule[]>(
@@ -72,6 +80,12 @@ export default function SettingsPage() {
   const [policyUpdatedBy, setPolicyUpdatedBy] = useState<string | null>(null);
   const [savingPolicy, setSavingPolicy] = useState(false);
   const [policyFeedback, setPolicyFeedback] = useState<{ type: "success" | "error"; message: string } | null>(null);
+
+  // Shelf locations settings
+  const [shelfUnits, setShelfUnits] = useState<ShelfUnit[]>([]);
+  const [shelvesUpdatedBy, setShelvesUpdatedBy] = useState<string | null>(null);
+  const [catalogBooks, setCatalogBooks] = useState<BookWithClassification[]>([]);
+  const [classifications, setClassifications] = useState<Classification[]>([]);
 
   // School years
   const [schoolYears, setSchoolYears] = useState<SchoolYear[]>([]);
@@ -104,15 +118,18 @@ export default function SettingsPage() {
   const [modalBusy, setModalBusy] = useState(false);
 
   async function fetchSettingsBundle() {
-    const [policy, years, summaries, unassigned, staff, now] = await Promise.all([
+    const [policy, shelvesConfig, booksData, classData, years, summaries, unassigned, staff, now] = await Promise.all([
       getViolationPolicy(),
+      getShelfLocationsConfig(),
+      getBooks().catch(() => [] as BookWithClassification[]),
+      getClassifications().catch(() => [] as Classification[]),
       getSchoolYears(),
       getSchoolYearSummaries().catch(() => [] as SchoolYearSummary[]),
       countUnassignedTransactions().catch(() => 0),
       getStaff(),
       ensureServerNow(),
     ]);
-    return { policy, years, summaries, unassigned, staff, now };
+    return { policy, shelvesConfig, booksData, classData, years, summaries, unassigned, staff, now };
   }
 
   async function loadData() {
@@ -120,6 +137,10 @@ export default function SettingsPage() {
       const data = await fetchSettingsBundle();
       setViolationRules(data.policy.rules.map((r) => ({ ...r })));
       setPolicyUpdatedBy(data.policy.updatedBy ?? null);
+      setShelfUnits(data.shelvesConfig.shelves);
+      setShelvesUpdatedBy(data.shelvesConfig.updatedBy ?? null);
+      setCatalogBooks(data.booksData);
+      setClassifications(data.classData);
       setSchoolYears(data.years);
       setSchoolYearSummaries(data.summaries);
       setUnassignedTxCount(data.unassigned);
@@ -140,13 +161,21 @@ export default function SettingsPage() {
       .then(([sess, data]) => {
         if (!active) return;
         setSession(sess);
-        if (initialTab === "school-years" || initialTab === "violations") {
+        if (
+          initialTab === "school-years" ||
+          initialTab === "violations" ||
+          initialTab === "shelf-locations"
+        ) {
           setActiveTab(initialTab);
         } else if (initialTab === "staff" && sess?.role === "Admin") {
           setActiveTab("staff");
         }
         setViolationRules(data.policy.rules.map((r) => ({ ...r })));
         setPolicyUpdatedBy(data.policy.updatedBy ?? null);
+        setShelfUnits(data.shelvesConfig.shelves);
+        setShelvesUpdatedBy(data.shelvesConfig.updatedBy ?? null);
+        setCatalogBooks(data.booksData);
+        setClassifications(data.classData);
         setSchoolYears(data.years);
         setSchoolYearSummaries(data.summaries);
         setUnassignedTxCount(data.unassigned);
@@ -487,6 +516,7 @@ export default function SettingsPage() {
 
   const tabs = [
     { id: "violations" as const, label: "Violation Policy", icon: ShieldAlert },
+    { id: "shelf-locations" as const, label: "Shelf Locations", icon: Layers },
     { id: "school-years" as const, label: "School Years", icon: Calendar },
     { id: "staff" as const, label: "Staff Management", icon: Users, adminOnly: true },
   ];
@@ -746,6 +776,26 @@ export default function SettingsPage() {
             )}
           </div>
         </div>
+      )}
+
+      {/* Shelf Locations Tab */}
+      {activeTab === "shelf-locations" && (
+        <ShelfLocationsManager
+          shelves={shelfUnits}
+          updatedBy={shelvesUpdatedBy}
+          books={catalogBooks}
+          classifications={classifications}
+          canManage={canManage}
+          onSaved={(config, syncedBookCount) => {
+            setShelfUnits(config.shelves);
+            setShelvesUpdatedBy(config.updatedBy ?? null);
+            if (syncedBookCount && syncedBookCount > 0) {
+              getBooks()
+                .then((freshBooks) => setCatalogBooks(freshBooks))
+                .catch(() => {});
+            }
+          }}
+        />
       )}
 
       {/* School Years Tab */}

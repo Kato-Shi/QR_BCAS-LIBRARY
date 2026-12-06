@@ -166,3 +166,18 @@ export {
   restoreArchivedBook,
   permanentlyDeleteArchived,
 } from "./archive";
+
+export {
+  DEFAULT_SECTION_COUNT,
+  DEFAULT_SHELF_UNITS,
+  createDefaultSections,
+  formatShelfLocationValue,
+  flattenShelfLocationOptions,
+  normalizeShelfUnits,
+  getDefaultShelfLocationsConfig,
+  getShelfLocationsConfig,
+  getShelfUnits,
+  saveShelfLocationsConfig,
+  renameBookShelfLocations,
+} from "./shelf-locations";
+export type { ShelfLocationOption } from "./shelf-locations";

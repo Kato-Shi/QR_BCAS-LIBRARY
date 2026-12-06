@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useEffect, useCallback, useRef } from "react";
+import Link from "next/link";
 import { QRCodeSVG } from "qrcode.react";
 import {
   Search,
@@ -17,9 +18,15 @@ import {
   Upload,
   Image as ImageIcon,
   Loader2,
+  Layers,
+  GraduationCap,
 } from "lucide-react";
 import { getBooks, createBook, updateBook, deleteBook } from "@/lib/supabase/books";
 import { getClassifications } from "@/lib/supabase/classifications";
+import {
+  getShelfUnits,
+  formatShelfLocationValue,
+} from "@/lib/supabase/shelf-locations";
 import { getEffectiveSession } from "@/lib/client-session";
 import { getServerDateString, getServerNow } from "@/lib/server-clock";
 import { requestPrint } from "@/lib/print";
@@ -33,8 +40,19 @@ import {
   getSafeCoverImageSrc,
   processCoverImageFile,
 } from "@/lib/book-covers";
+import {
+  GRADE_LEVEL_GROUPS,
+  getGradeLevelBadgeClass,
+} from "@/lib/grade-levels";
 import Modal, { ConfirmModal } from "@/components/ui/modal";
-import type { BookWithClassification, Classification, BookStatus, MaterialType, StaffRole } from "@/lib/types";
+import type {
+  BookWithClassification,
+  Classification,
+  BookStatus,
+  MaterialType,
+  ShelfUnit,
+  StaffRole,
+} from "@/lib/types";
 
 const statusStyles: Record<string, string> = {
   Available: "bg-emerald-50 text-emerald-700 border border-emerald-200",
@@ -54,6 +72,7 @@ interface BookForm {
   is_library_use_only: boolean;
   notes: string;
   cover_image_url: string | null;
+  grade_level: string;
 }
 
 const emptyForm: BookForm = {
@@ -67,6 +86,7 @@ const emptyForm: BookForm = {
   is_library_use_only: false,
   notes: "",
   cover_image_url: null,
+  grade_level: "",
 };
 
 interface BookFormModalProps {
@@ -77,6 +97,7 @@ interface BookFormModalProps {
   setForm: (f: BookForm) => void;
   formError: string | null;
   classifications: Classification[];
+  shelfUnits: ShelfUnit[];
   submitting: boolean;
   isEdit: boolean;
   onSubmit: (e: React.FormEvent) => Promise<void>;
@@ -91,6 +112,7 @@ function BookFormModal({
   setForm,
   formError,
   classifications,
+  shelfUnits,
   submitting,
   isEdit,
   onSubmit,
@@ -100,8 +122,21 @@ function BookFormModal({
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [uploadingCover, setUploadingCover] = useState(false);
   const [coverError, setCoverError] = useState<string | null>(null);
+  const [customShelfMode, setCustomShelfMode] = useState(false);
 
   const safeCoverPreview = getSafeCoverImageSrc(form.cover_image_url);
+
+  const configuredShelfValues = new Set<string>();
+  for (const shelf of shelfUnits) {
+    for (const sec of shelf.sections) {
+      configuredShelfValues.add(formatShelfLocationValue(shelf.name, sec.name));
+    }
+  }
+  const hasSavedShelves = configuredShelfValues.size > 0;
+  const trimmedShelf = form.shelf_location.trim();
+  const isLegacyCustomShelf =
+    Boolean(trimmedShelf) && !configuredShelfValues.has(trimmedShelf);
+  const showCustomInput = !hasSavedShelves || customShelfMode;
 
   const handleCoverFileChange = async (
     e: React.ChangeEvent<HTMLInputElement>
@@ -130,15 +165,21 @@ function BookFormModal({
     setForm({ ...form, cover_image_url: null });
   };
 
+  const handleModalClose = () => {
+    setCustomShelfMode(false);
+    setCoverError(null);
+    onClose();
+  };
+
   return (
     <Modal
       open={open}
-      onClose={onClose}
+      onClose={handleModalClose}
       title={title}
       subtitle={subtitle}
       footer={
         <>
-          <button type="button" onClick={onClose} className="px-4 py-2 rounded-lg border border-slate-200 text-sm font-medium text-slate-700 hover:bg-slate-50 transition-colors">Cancel</button>
+          <button type="button" onClick={handleModalClose} className="px-4 py-2 rounded-lg border border-slate-200 text-sm font-medium text-slate-700 hover:bg-slate-50 transition-colors">Cancel</button>
           <button type="submit" form="book-form" disabled={submitting || uploadingCover} className="px-4 py-2 rounded-lg bg-emerald-700 text-white text-sm font-medium hover:bg-emerald-800 transition-colors disabled:opacity-50">
             {submitting ? "Saving..." : isEdit ? "Save Changes" : `Add ${materialMeta.label}`}
           </button>
@@ -249,10 +290,77 @@ function BookFormModal({
               <input type="text" value={form.accession_number} onChange={(e) => setForm({ ...form, accession_number: e.target.value })} className="w-full px-3 py-2 rounded-lg border border-slate-200 text-sm bg-slate-50 focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:border-emerald-500" />
             </div>
             <div>
-              <label className="block text-sm font-medium text-slate-700 mb-1">Shelf Location</label>
-              <input type="text" value={form.shelf_location} onChange={(e) => setForm({ ...form, shelf_location: e.target.value })} placeholder="e.g. PER-A2-01 or CS-A1-04" className="w-full px-3 py-2 rounded-lg border border-slate-200 text-sm bg-slate-50 focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:border-emerald-500" />
+              <div className="flex items-center justify-between gap-2 mb-1">
+                <label className="block text-sm font-medium text-slate-700">
+                  Shelf Location
+                </label>
+                <div className="flex items-center gap-2">
+                  {hasSavedShelves && showCustomInput && (
+                    <button
+                      type="button"
+                      onClick={() => setCustomShelfMode(false)}
+                      className="text-[11px] font-medium text-slate-500 hover:text-slate-700"
+                    >
+                      Use saved shelves
+                    </button>
+                  )}
+                  <Link
+                    href="/user/settings?tab=shelf-locations"
+                    className="text-[11px] font-medium text-emerald-700 hover:text-emerald-800"
+                  >
+                    Manage shelves
+                  </Link>
+                </div>
+              </div>
+              {showCustomInput ? (
+                <input
+                  type="text"
+                  value={form.shelf_location}
+                  onChange={(e) => setForm({ ...form, shelf_location: e.target.value })}
+                  placeholder="e.g. Standing Shelf 1 · Section 2"
+                  className="w-full px-3 py-2 rounded-lg border border-slate-200 text-sm bg-slate-50 focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:border-emerald-500"
+                />
+              ) : (
+                <select
+                  value={form.shelf_location}
+                  onChange={(e) => {
+                    if (e.target.value === "__custom__") {
+                      setCustomShelfMode(true);
+                      return;
+                    }
+                    setForm({ ...form, shelf_location: e.target.value });
+                  }}
+                  className="w-full px-3 py-2 rounded-lg border border-slate-200 text-sm bg-slate-50 focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:border-emerald-500"
+                >
+                  <option value="">Select shelf &amp; section</option>
+                  {isLegacyCustomShelf && (
+                    <optgroup label="Current Location (Custom)">
+                      <option value={form.shelf_location}>
+                        {form.shelf_location}
+                      </option>
+                    </optgroup>
+                  )}
+                  {shelfUnits.map((shelf) => (
+                    <optgroup
+                      key={shelf.id}
+                      label={`${shelf.name} (${shelf.sections.length} section${shelf.sections.length === 1 ? "" : "s"})`}
+                    >
+                      {shelf.sections.map((section) => {
+                        const val = formatShelfLocationValue(shelf.name, section.name);
+                        return (
+                          <option key={section.id} value={val}>
+                            {section.name}
+                            {section.subject ? ` — ${section.subject}` : ""}
+                          </option>
+                        );
+                      })}
+                    </optgroup>
+                  ))}
+                  <option value="__custom__">+ Type custom location...</option>
+                </select>
+              )}
             </div>
-            <div className="sm:col-span-2">
+            <div>
               <label className="block text-sm font-medium text-slate-700 mb-1">Status</label>
               <select value={form.status} onChange={(e) => setForm({ ...form, status: e.target.value as BookStatus })} className="w-full px-3 py-2 rounded-lg border border-slate-200 text-sm bg-slate-50 focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:border-emerald-500">
                 <option value="Available">Available</option>
@@ -260,6 +368,32 @@ function BookFormModal({
                 <option value="Lost">Lost</option>
                 <option value="Damaged">Damaged</option>
               </select>
+            </div>
+            <div>
+              <div className="flex items-center justify-between gap-2 mb-1">
+                <label className="block text-sm font-medium text-slate-700">
+                  Grade Level <span className="text-xs font-normal text-slate-400">(if applicable)</span>
+                </label>
+              </div>
+              <select
+                value={form.grade_level}
+                onChange={(e) => setForm({ ...form, grade_level: e.target.value })}
+                className="w-full px-3 py-2 rounded-lg border border-slate-200 text-sm bg-slate-50 focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:border-emerald-500"
+              >
+                <option value="">Not applicable (General collection)</option>
+                {GRADE_LEVEL_GROUPS.map((group) => (
+                  <optgroup key={group.id} label={group.label}>
+                    {group.levels.map((level) => (
+                      <option key={level} value={level}>
+                        {level}
+                      </option>
+                    ))}
+                  </optgroup>
+                ))}
+              </select>
+              <p className="text-[11px] text-slate-400 mt-1">
+                Assign a grade level to organize this material under Learning Resources.
+              </p>
             </div>
             <div className="sm:col-span-2">
               <label className="block text-sm font-medium text-slate-700 mb-1">Notes / Issue Details</label>
@@ -280,12 +414,15 @@ function BookFormModal({
 export default function BooksPage() {
   const [books, setBooks] = useState<BookWithClassification[]>([]);
   const [classifications, setClassifications] = useState<Classification[]>([]);
+  const [shelfUnits, setShelfUnits] = useState<ShelfUnit[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
   const [search, setSearch] = useState("");
   const [materialType, setMaterialType] = useState("all");
   const [category, setCategory] = useState("all");
+  const [shelfFilter, setShelfFilter] = useState("all");
+  const [gradeFilter, setGradeFilter] = useState("all");
   const [status, setStatus] = useState("all");
   const [page, setPage] = useState(1);
   const perPage = 10;
@@ -315,13 +452,15 @@ export default function BooksPage() {
   const fetchData = useCallback(async () => {
     try {
       setLoading(true);
-      const [booksData, classData, session] = await Promise.all([
+      const [booksData, classData, shelvesData, session] = await Promise.all([
         getBooks(),
         getClassifications(),
+        getShelfUnits().catch(() => [] as ShelfUnit[]),
         getEffectiveSession(),
       ]);
       setBooks(booksData);
       setClassifications(classData);
+      setShelfUnits(shelvesData);
       if (session) setRole(session.role);
       setError(null);
     } catch (err: unknown) {
@@ -343,17 +482,37 @@ export default function BooksPage() {
   const filtered = books.filter((b) => {
     const catName = b.classifications?.name ?? "";
     const resolvedType = normalizeMaterialType(b.material_type);
+    const shelfLoc = b.shelf_location ?? "";
+    const gradeLvl = b.grade_level ?? "";
+    const q = search.toLowerCase();
     const matchSearch =
       !search ||
-      b.title.toLowerCase().includes(search.toLowerCase()) ||
-      b.author.toLowerCase().includes(search.toLowerCase()) ||
-      catName.toLowerCase().includes(search.toLowerCase()) ||
-      resolvedType.toLowerCase().includes(search.toLowerCase()) ||
-      b.accession_number.toLowerCase().includes(search.toLowerCase());
+      b.title.toLowerCase().includes(q) ||
+      b.author.toLowerCase().includes(q) ||
+      catName.toLowerCase().includes(q) ||
+      resolvedType.toLowerCase().includes(q) ||
+      shelfLoc.toLowerCase().includes(q) ||
+      gradeLvl.toLowerCase().includes(q) ||
+      b.accession_number.toLowerCase().includes(q);
     const matchType = materialType === "all" || resolvedType === materialType;
     const matchCat = category === "all" || catName === category;
+    const matchShelf =
+      shelfFilter === "all" ||
+      (shelfFilter === "__unassigned__"
+        ? !shelfLoc.trim()
+        : shelfFilter.startsWith("unit:")
+        ? shelfLoc === shelfFilter.slice(5) ||
+          shelfLoc.startsWith(`${shelfFilter.slice(5)} · `)
+        : shelfLoc === shelfFilter);
+    const matchGrade =
+      gradeFilter === "all" ||
+      (gradeFilter === "__assigned__"
+        ? Boolean(gradeLvl)
+        : gradeFilter === "__unassigned__"
+        ? !gradeLvl
+        : gradeLvl === gradeFilter);
     const matchStatus = status === "all" || b.status === status;
-    return matchSearch && matchType && matchCat && matchStatus;
+    return matchSearch && matchType && matchCat && matchShelf && matchGrade && matchStatus;
   });
 
   const totalPages = Math.max(1, Math.ceil(filtered.length / perPage));
@@ -419,6 +578,7 @@ export default function BooksPage() {
       is_library_use_only: book.is_library_use_only,
       notes: book.notes ?? "",
       cover_image_url: book.cover_image_url ?? null,
+      grade_level: book.grade_level ?? "",
     });
     setEditingBook(book);
     setFormError(null);
@@ -445,6 +605,7 @@ export default function BooksPage() {
         is_library_use_only: form.is_library_use_only,
         notes: form.notes || null,
         cover_image_url: form.cover_image_url,
+        grade_level: form.grade_level || null,
       });
       setShowAddModal(false);
       await fetchData();
@@ -477,6 +638,7 @@ export default function BooksPage() {
         is_library_use_only: form.is_library_use_only,
         notes: form.notes || null,
         cover_image_url: form.cover_image_url,
+        grade_level: form.grade_level || null,
       });
       setShowEditModal(false);
       setEditingBook(null);
@@ -530,7 +692,7 @@ export default function BooksPage() {
   };
 
   const handleExportCSV = () => {
-    const header = "Material Type,Title,Author/Creator,Accession Number,Category,Shelf Location,Status,Library Use Only,Notes\n";
+    const header = "Material Type,Title,Author/Creator,Accession Number,Category,Grade Level,Shelf Location,Status,Library Use Only,Notes\n";
     const esc = (v: unknown) => `"${String(v ?? "").replace(/"/g, '""')}"`;
     const body = filtered
       .map((b) =>
@@ -540,6 +702,7 @@ export default function BooksPage() {
           esc(b.author),
           esc(b.accession_number),
           esc(b.classifications?.name ?? ""),
+          esc(b.grade_level ?? ""),
           esc(b.shelf_location ?? ""),
           esc(b.status),
           b.is_library_use_only ? "Yes" : "No",
@@ -637,7 +800,7 @@ export default function BooksPage() {
           <h2 className="text-xl font-bold text-slate-900">BCAS Library — Library Materials Inventory</h2>
           <p className="text-sm text-slate-500">
             Generated {getServerNow().toLocaleString()} • {filtered.length} record(s)
-            {search || materialType !== "all" || category !== "all" || status !== "all" ? " (filtered)" : ""}
+            {search || materialType !== "all" || category !== "all" || shelfFilter !== "all" || status !== "all" ? " (filtered)" : ""}
           </p>
         </div>
         {staffRestricted && (
@@ -650,7 +813,7 @@ export default function BooksPage() {
             <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400" />
             <input
               type="text"
-              placeholder="Search by title, author/publisher, material type, accession #, or category..."
+              placeholder="Search by title, author/publisher, shelf location, material type, accession #, or category..."
               value={search}
               onChange={(e) => {
                 setSearch(e.target.value);
@@ -659,7 +822,7 @@ export default function BooksPage() {
               className="w-full pl-10 pr-4 py-2 rounded-lg border border-slate-200 text-sm bg-slate-50 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:border-emerald-500"
             />
           </div>
-          <div className="flex gap-3">
+          <div className="flex flex-wrap gap-3">
             <div className="relative flex-1 sm:flex-none">
               <select
                 value={category}
@@ -675,6 +838,62 @@ export default function BooksPage() {
                 ))}
               </select>
               <Filter className="absolute right-2.5 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-slate-400 pointer-events-none" />
+            </div>
+            {shelfUnits.length > 0 && (
+              <div className="relative flex-1 sm:flex-none">
+                <select
+                  value={shelfFilter}
+                  onChange={(e) => {
+                    setShelfFilter(e.target.value);
+                    setPage(1);
+                  }}
+                  className="w-full sm:w-auto appearance-none pl-3 pr-8 py-2 rounded-lg border border-slate-200 text-sm bg-slate-50 text-slate-700 focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:border-emerald-500"
+                >
+                  <option value="all">Shelf</option>
+                  <option value="__unassigned__">Unassigned Shelf</option>
+                  {shelfUnits.map((shelf) => (
+                    <optgroup key={shelf.id} label={shelf.name}>
+                      <option value={`unit:${shelf.name}`}>
+                        All of {shelf.name}
+                      </option>
+                      {shelf.sections.map((section) => {
+                        const val = formatShelfLocationValue(shelf.name, section.name);
+                        return (
+                          <option key={section.id} value={val}>
+                            {section.name}
+                            {section.subject ? ` — ${section.subject}` : ""}
+                          </option>
+                        );
+                      })}
+                    </optgroup>
+                  ))}
+                </select>
+                <Layers className="absolute right-2.5 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-slate-400 pointer-events-none" />
+              </div>
+            )}
+            <div className="relative flex-1 sm:flex-none">
+              <select
+                value={gradeFilter}
+                onChange={(e) => {
+                  setGradeFilter(e.target.value);
+                  setPage(1);
+                }}
+                className="w-full sm:w-auto appearance-none pl-3 pr-8 py-2 rounded-lg border border-slate-200 text-sm bg-slate-50 text-slate-700 focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:border-emerald-500"
+              >
+                <option value="all">Grade Level</option>
+                <option value="__assigned__">Any Learning Resource</option>
+                <option value="__unassigned__">General (No Grade)</option>
+                {GRADE_LEVEL_GROUPS.map((group) => (
+                  <optgroup key={group.id} label={group.label}>
+                    {group.levels.map((level) => (
+                      <option key={level} value={level}>
+                        {level}
+                      </option>
+                    ))}
+                  </optgroup>
+                ))}
+              </select>
+              <GraduationCap className="absolute right-2.5 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-slate-400 pointer-events-none" />
             </div>
             <div className="relative flex-1 sm:flex-none">
               <select
@@ -828,6 +1047,16 @@ export default function BooksPage() {
                               >
                                 {getMaterialMeta(book.material_type).label}
                               </span>
+                              {book.grade_level && (
+                                <span
+                                  className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-semibold ${getGradeLevelBadgeClass(
+                                    book.grade_level
+                                  )}`}
+                                >
+                                  <GraduationCap className="w-2.5 h-2.5" />
+                                  {book.grade_level}
+                                </span>
+                              )}
                               {book.is_library_use_only && (
                                 <span className="inline-flex px-1.5 py-0.5 rounded text-[10px] font-medium bg-slate-100 text-slate-600 border border-slate-200">
                                   Library Use Only
@@ -1000,6 +1229,7 @@ export default function BooksPage() {
         setForm={setForm}
         formError={formError}
         classifications={classifications}
+        shelfUnits={shelfUnits}
         submitting={submitting}
         isEdit={false}
         onSubmit={handleAddSubmit}
@@ -1015,6 +1245,7 @@ export default function BooksPage() {
         setForm={setForm}
         formError={formError}
         classifications={classifications}
+        shelfUnits={shelfUnits}
         submitting={submitting}
         isEdit={true}
         onSubmit={handleEditSubmit}

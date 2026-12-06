@@ -47,6 +47,7 @@ export interface Book {
   is_library_use_only: boolean;
   notes: string | null;
   cover_image_url?: string | null;
+  grade_level?: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -332,6 +333,30 @@ export interface ArchivedRecord {
   deleted_by_role: StaffRole | string | null;
   deleted_at: string;
   restored: boolean;
+}
+
+// ============================================================
+// Library Shelf Locations (standing shelves & separated sections)
+// ============================================================
+
+export interface ShelfSection {
+  id: string;
+  name: string;
+  subject?: string | null;
+}
+
+export interface ShelfUnit {
+  id: string;
+  name: string;
+  description?: string | null;
+  sections: ShelfSection[];
+}
+
+export interface ShelfLocationsConfig {
+  id?: string;
+  shelves: ShelfUnit[];
+  updatedAt?: string;
+  updatedBy?: string | null;
 }
 
 

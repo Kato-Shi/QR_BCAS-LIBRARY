@@ -4,6 +4,11 @@ import {
   getSafeCoverImageSrc,
   stripCoverTag,
 } from "@/lib/book-covers";
+import {
+  extractGradeLevelFromNotes,
+  normalizeGradeLevel,
+  stripGradeLevelTag,
+} from "@/lib/grade-levels";
 
 export const LIBRARY_MATERIAL_TYPES = [
   "Book",
@@ -151,7 +156,8 @@ export function getMaterialMeta(type: MaterialType | string | null | undefined):
 export function stripMaterialTag(notes: string | null | undefined): string | null {
   if (!notes) return null;
   const withoutMaterial = notes.replace(MATERIAL_TAG_REGEX, "").trim();
-  return stripCoverTag(withoutMaterial);
+  const withoutCover = stripCoverTag(withoutMaterial);
+  return stripGradeLevelTag(withoutCover);
 }
 
 export function encodeMaterialInNotes(
@@ -171,7 +177,10 @@ export function encodeMaterialInNotes(
  * and clean user-facing notes everywhere in the app.
  */
 export function normalizeBookMaterial<
-  T extends Pick<Book, "material_type" | "notes"> & { cover_image_url?: string | null }
+  T extends Pick<Book, "material_type" | "notes"> & {
+    cover_image_url?: string | null;
+    grade_level?: string | null;
+  }
 >(row: T): T {
   if (!row) return row;
 
@@ -190,11 +199,14 @@ export function normalizeBookMaterial<
 
   const nativeCover = getSafeCoverImageSrc(row.cover_image_url);
   const fallbackCover = extractCoverFromNotes(rawNotes);
+  const nativeGrade = normalizeGradeLevel(row.grade_level);
+  const fallbackGrade = extractGradeLevelFromNotes(rawNotes);
 
   return {
     ...row,
     material_type: resolvedType,
     cover_image_url: nativeCover ?? fallbackCover ?? null,
+    grade_level: nativeGrade ?? fallbackGrade ?? null,
     notes: stripMaterialTag(rawNotes),
   };
 }

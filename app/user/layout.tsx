@@ -22,6 +22,7 @@ import {
   ChevronDown,
   ArrowUpRight,
   ArrowDownLeft,
+  GraduationCap,
 } from "lucide-react";
 import { logout } from "@/app/auth/actions";
 import type { SessionData } from "@/app/auth/actions";
@@ -61,6 +62,7 @@ const sidebarNav: SidebarNavItem[] = [
   { label: "Dashboard", icon: LayoutDashboard, href: "/user" },
   { label: "Quick QR Scan", icon: ArrowLeftRight, href: "/user/scan" },
   { label: "Library Materials", icon: BookOpen, href: "/user/books" },
+  { label: "Learning Resources", icon: GraduationCap, href: "/user/learning-resources" },
   {
     label: "Transactions",
     icon: ClipboardList,

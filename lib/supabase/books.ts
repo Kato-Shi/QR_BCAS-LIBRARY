@@ -14,6 +14,11 @@ import {
   getSafeCoverImageSrc,
   isMissingCoverColumnError,
 } from "@/lib/book-covers";
+import {
+  encodeGradeLevelInNotes,
+  isMissingGradeLevelColumnError,
+  normalizeGradeLevel,
+} from "@/lib/grade-levels";
 import type { ActorInfo, Book, BookWithClassification, BookStatus } from "@/lib/types";
 
 const supabase = createClient();
@@ -119,9 +124,14 @@ function buildFallbackNotes(
   useMaterialTag: boolean,
   coverUrl: string | null,
   useCoverTag: boolean,
+  gradeLevel: string | null,
+  useGradeTag: boolean,
   cleanNotes: string | null
 ): string | null {
   let combined = cleanNotes;
+  if (useGradeTag && gradeLevel) {
+    combined = encodeGradeLevelInNotes(gradeLevel, combined);
+  }
   if (useCoverTag && coverUrl) {
     combined = encodeCoverInNotes(coverUrl, combined);
   }
@@ -135,9 +145,11 @@ export async function createBook(book: BookInsert, actor?: ActorInfo | null): Pr
   const resolvedType = normalizeMaterialType(book.material_type);
   const cleanNotes = stripMaterialTag(book.notes);
   const safeCover = getSafeCoverImageSrc(book.cover_image_url);
+  const safeGrade = normalizeGradeLevel(book.grade_level);
 
   let useMaterialFallback = false;
   let useCoverFallback = false;
+  let useGradeFallback = false;
 
   const attemptInsert = async () => {
     const row: Record<string, unknown> = {
@@ -148,6 +160,8 @@ export async function createBook(book: BookInsert, actor?: ActorInfo | null): Pr
         useMaterialFallback,
         safeCover,
         useCoverFallback,
+        safeGrade,
+        useGradeFallback,
         cleanNotes
       ),
     };
@@ -156,14 +170,23 @@ export async function createBook(book: BookInsert, actor?: ActorInfo | null): Pr
     } else if (safeCover !== null || book.cover_image_url !== undefined) {
       row.cover_image_url = safeCover;
     }
+    if (useGradeFallback) {
+      delete row.grade_level;
+    } else if (safeGrade !== null || book.grade_level !== undefined) {
+      row.grade_level = safeGrade;
+    }
     return supabase.from("books").insert(row).select().single();
   };
 
   let { data, error } = await attemptInsert();
-  for (let tries = 0; tries < 2 && error; tries++) {
+  for (let tries = 0; tries < 3 && error; tries++) {
     let changed = false;
     if (!useCoverFallback && isMissingCoverColumnError(error)) {
       useCoverFallback = true;
+      changed = true;
+    }
+    if (!useGradeFallback && isMissingGradeLevelColumnError(error)) {
+      useGradeFallback = true;
       changed = true;
     }
     if (!useMaterialFallback && isMaterialEnumError(error) && resolvedType !== "Book") {
@@ -192,6 +215,7 @@ export async function createBook(book: BookInsert, actor?: ActorInfo | null): Pr
       accession_number: book.accession_number,
       material_type: resolvedType,
       has_cover_image: Boolean(safeCover),
+      grade_level: safeGrade,
     },
     actor: resolved,
   });
@@ -237,6 +261,11 @@ export async function updateBook(id: string, updates: BookUpdate, actor?: ActorI
       ? getSafeCoverImageSrc(updates.cover_image_url)
       : existingRow?.cover_image_url ?? null;
 
+  const nextGrade =
+    updates.grade_level !== undefined
+      ? normalizeGradeLevel(updates.grade_level)
+      : existingRow?.grade_level ?? null;
+
   const hadRawMaterialFallback =
     existingRaw?.material_type === "Non-Book" &&
     nextMaterialType !== "Book" &&
@@ -244,9 +273,13 @@ export async function updateBook(id: string, updates: BookUpdate, actor?: ActorI
   const hadRawCoverFallback =
     existingRaw !== null &&
     !("cover_image_url" in existingRaw);
+  const hadRawGradeFallback =
+    existingRaw !== null &&
+    !("grade_level" in existingRaw);
 
   let useMaterialFallback = hadRawMaterialFallback && updates.material_type === undefined;
   let useCoverFallback = hadRawCoverFallback;
+  let useGradeFallback = hadRawGradeFallback;
 
   const attemptUpdate = async () => {
     const payload: Record<string, unknown> = {
@@ -264,17 +297,27 @@ export async function updateBook(id: string, updates: BookUpdate, actor?: ActorI
       payload.cover_image_url = nextCover;
     }
 
+    if (useGradeFallback) {
+      delete payload.grade_level;
+    } else if (updates.grade_level !== undefined) {
+      payload.grade_level = nextGrade;
+    }
+
     if (
       updates.notes !== undefined ||
       useMaterialFallback ||
       (useCoverFallback && updates.cover_image_url !== undefined) ||
-      (useCoverFallback && nextCover)
+      (useCoverFallback && nextCover) ||
+      (useGradeFallback && updates.grade_level !== undefined) ||
+      (useGradeFallback && nextGrade)
     ) {
       payload.notes = buildFallbackNotes(
         nextMaterialType,
         useMaterialFallback,
         nextCover,
         useCoverFallback,
+        nextGrade,
+        useGradeFallback,
         nextNotes
       );
     }
@@ -288,10 +331,14 @@ export async function updateBook(id: string, updates: BookUpdate, actor?: ActorI
   };
 
   let { data, error } = await attemptUpdate();
-  for (let tries = 0; tries < 2 && error; tries++) {
+  for (let tries = 0; tries < 3 && error; tries++) {
     let changed = false;
     if (!useCoverFallback && isMissingCoverColumnError(error)) {
       useCoverFallback = true;
+      changed = true;
+    }
+    if (!useGradeFallback && isMissingGradeLevelColumnError(error)) {
+      useGradeFallback = true;
       changed = true;
     }
     if (!useMaterialFallback && isMaterialEnumError(error) && nextMaterialType !== "Book") {

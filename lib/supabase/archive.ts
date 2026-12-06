@@ -12,6 +12,11 @@ import {
   getSafeCoverImageSrc,
   isMissingCoverColumnError,
 } from "@/lib/book-covers";
+import {
+  encodeGradeLevelInNotes,
+  isMissingGradeLevelColumnError,
+  normalizeGradeLevel,
+} from "@/lib/grade-levels";
 import type { ActorInfo, ArchivedRecord } from "@/lib/types";
 
 const supabase = createClient();
@@ -152,12 +157,19 @@ export async function restoreArchivedBook(
   const safeCover = getSafeCoverImageSrc(
     typeof snapshot.cover_image_url === "string" ? snapshot.cover_image_url : null
   );
+  const safeGrade = normalizeGradeLevel(
+    typeof snapshot.grade_level === "string" ? snapshot.grade_level : null
+  );
 
   let useMaterialFallback = false;
   let useCoverFallback = false;
+  let useGradeFallback = false;
 
   const buildPayload = (accession: unknown) => {
     let notesVal = cleanNotes;
+    if (useGradeFallback && safeGrade) {
+      notesVal = encodeGradeLevelInNotes(safeGrade, notesVal);
+    }
     if (useCoverFallback && safeCover) {
       notesVal = encodeCoverInNotes(safeCover, notesVal);
     }
@@ -178,15 +190,22 @@ export async function restoreArchivedBook(
     if (!useCoverFallback && safeCover) {
       row.cover_image_url = safeCover;
     }
+    if (!useGradeFallback && safeGrade) {
+      row.grade_level = safeGrade;
+    }
     return row;
   };
 
   let accessionValue: unknown = snapshot.accession_number;
   let { error } = await supabase.from("books").insert(buildPayload(accessionValue));
-  for (let tries = 0; tries < 3 && error; tries++) {
+  for (let tries = 0; tries < 4 && error; tries++) {
     let changed = false;
     if (!useCoverFallback && isMissingCoverColumnError(error)) {
       useCoverFallback = true;
+      changed = true;
+    }
+    if (!useGradeFallback && isMissingGradeLevelColumnError(error)) {
+      useGradeFallback = true;
       changed = true;
     }
     if (!useMaterialFallback && isMaterialEnumError(error) && resolvedType !== "Book") {
