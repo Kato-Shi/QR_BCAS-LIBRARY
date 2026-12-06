@@ -24,6 +24,7 @@ import {
 } from "@/lib/supabase/violations";
 import Link from "next/link";
 import { getMaterialMeta } from "@/lib/materials";
+import { getSafeCoverImageSrc } from "@/lib/book-covers";
 import { formatDateTime } from "@/lib/reports-excel";
 import { getServerDateString, syncServerClock } from "@/lib/server-clock";
 import type { BookWithClassification, Student, StudentViolationStatus } from "@/lib/types";
@@ -444,50 +445,65 @@ export default function ScanPage() {
                     {getMaterialMeta(bookInfo.material_type).label}
                   </span>
                 </div>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                  <div>
-                    <label className="block text-xs font-medium text-slate-500 mb-1">
-                      Title
-                    </label>
-                    <input
-                      type="text"
-                      value={bookInfo.title}
-                      readOnly
-                      className="w-full px-3 py-2 rounded-lg border border-slate-200 text-sm bg-slate-50 text-slate-700"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-xs font-medium text-slate-500 mb-1">
-                      Author
-                    </label>
-                    <input
-                      type="text"
-                      value={bookInfo.author}
-                      readOnly
-                      className="w-full px-3 py-2 rounded-lg border border-slate-200 text-sm bg-slate-50 text-slate-700"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-xs font-medium text-slate-500 mb-1">
-                      Accession Number
-                    </label>
-                    <input
-                      type="text"
-                      value={bookInfo.accession_number}
-                      readOnly
-                      className="w-full px-3 py-2 rounded-lg border border-slate-200 text-sm bg-slate-50 text-slate-700"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-xs font-medium text-slate-500 mb-1">
-                      Status
-                    </label>
-                    <input
-                      type="text"
-                      value={bookInfo.status}
-                      readOnly
-                      className="w-full px-3 py-2 rounded-lg border border-slate-200 text-sm bg-slate-50 text-slate-700"
-                    />
+                <div className="flex flex-col sm:flex-row gap-4">
+                  {(() => {
+                    const coverSrc = getSafeCoverImageSrc(bookInfo.cover_image_url);
+                    if (!coverSrc) return null;
+                    return (
+                      /* eslint-disable-next-line @next/next/no-img-element */
+                      <img
+                        src={coverSrc}
+                        alt={`${bookInfo.title} front cover`}
+                        referrerPolicy="no-referrer"
+                        className="w-24 h-36 rounded-lg border border-slate-200 object-cover bg-white shrink-0 shadow-xs self-center sm:self-start"
+                      />
+                    );
+                  })()}
+                  <div className="flex-1 grid grid-cols-1 sm:grid-cols-2 gap-4">
+                    <div>
+                      <label className="block text-xs font-medium text-slate-500 mb-1">
+                        Title
+                      </label>
+                      <input
+                        type="text"
+                        value={bookInfo.title}
+                        readOnly
+                        className="w-full px-3 py-2 rounded-lg border border-slate-200 text-sm bg-slate-50 text-slate-700"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-medium text-slate-500 mb-1">
+                        Author
+                      </label>
+                      <input
+                        type="text"
+                        value={bookInfo.author}
+                        readOnly
+                        className="w-full px-3 py-2 rounded-lg border border-slate-200 text-sm bg-slate-50 text-slate-700"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-medium text-slate-500 mb-1">
+                        Accession Number
+                      </label>
+                      <input
+                        type="text"
+                        value={bookInfo.accession_number}
+                        readOnly
+                        className="w-full px-3 py-2 rounded-lg border border-slate-200 text-sm bg-slate-50 text-slate-700"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-medium text-slate-500 mb-1">
+                        Status
+                      </label>
+                      <input
+                        type="text"
+                        value={bookInfo.status}
+                        readOnly
+                        className="w-full px-3 py-2 rounded-lg border border-slate-200 text-sm bg-slate-50 text-slate-700"
+                      />
+                    </div>
                   </div>
                 </div>
               </div>

@@ -26,6 +26,13 @@ import Badge from "@/components/ui/badge";
 import GroupedBarChartCard from "@/components/charts/grouped-bar-chart-card";
 import DonutChartCard from "@/components/charts/donut-chart-card";
 import ExcelReportPreviewModal from "@/components/ui/excel-report-preview-modal";
+import MonthlyReportSection from "@/components/reports/monthly-report-section";
+import YearOverallReportSection from "@/components/reports/year-overall-report-section";
+import {
+  buildMonthlyReport,
+  buildYearOverallReport,
+  getAvailableReportYears,
+} from "@/lib/reports-period";
 import {
   getDashboardStats,
   getMostBorrowedBooks,
@@ -72,6 +79,8 @@ import type { SessionData } from "@/app/auth/actions";
 
 const REPORT_LABELS: Record<string, string> = {
   circulation: "Circulation Summary",
+  monthly: "Monthly Report",
+  "year-overall": "Year Overall Report",
   borrowed: "Currently Borrowed (On Time)",
   overdue: "Overdue Report",
   violations: "Student Violations Report",
@@ -144,6 +153,11 @@ export default function ReportsPage() {
 
   const [session, setSession] = useState<SessionData | null>(null);
   const [serverNow, setServerNow] = useState<Date>(() => getServerNow());
+  const [reportMonthYear, setReportMonthYear] = useState<{ year: number; monthIndex: number }>(() => {
+    const now = getServerNow();
+    return { year: now.getFullYear(), monthIndex: now.getMonth() };
+  });
+  const [overallYear, setOverallYear] = useState<number>(() => getServerNow().getFullYear());
   const [stats, setStats] = useState<DashboardStats | null>(null);
   const [allTransactions, setAllTransactions] = useState<BorrowingTransactionWithDetails[]>([]);
   const [mostBorrowed, setMostBorrowed] = useState<MostBorrowedBookRow[]>([]);
@@ -206,6 +220,11 @@ export default function ReportsPage() {
         if (!active) return;
         setServerNow(data.nowFromServer);
         setCustomWeekDate((prev) => prev || toLocalDateKey(data.nowFromServer));
+        setReportMonthYear({
+          year: data.nowFromServer.getFullYear(),
+          monthIndex: data.nowFromServer.getMonth(),
+        });
+        setOverallYear(data.nowFromServer.getFullYear());
         setStats(data.statsData);
         setAllTransactions(data.txData);
         setMostBorrowed(data.borrowedData);
@@ -388,6 +407,39 @@ export default function ReportsPage() {
     [violationPolicy]
   );
 
+  const availableReportYears = useMemo(
+    () => getAvailableReportYears(transactions, serverNow),
+    [transactions, serverNow]
+  );
+
+  const monthlyReport = useMemo(
+    () =>
+      buildMonthlyReport(
+        transactions,
+        reportMonthYear.year,
+        reportMonthYear.monthIndex,
+        serverNow
+      ),
+    [transactions, reportMonthYear.year, reportMonthYear.monthIndex, serverNow]
+  );
+
+  const yearOverallReport = useMemo(
+    () => buildYearOverallReport(transactions, overallYear, serverNow),
+    [transactions, overallYear, serverNow]
+  );
+
+  const handleShiftReportMonth = (delta: number) => {
+    setReportMonthYear((prev) => {
+      const next = new Date(prev.year, prev.monthIndex + delta, 1);
+      return { year: next.getFullYear(), monthIndex: next.getMonth() };
+    });
+  };
+
+  const handleInspectMonthFromYear = (year: number, monthIndex: number) => {
+    setReportMonthYear({ year, monthIndex });
+    setReportType("monthly");
+  };
+
   const fullReportInput: FullLibraryReportInput = useMemo(
     () => ({
       generatedAt: serverNow,
@@ -403,6 +455,8 @@ export default function ReportsPage() {
       topBorrowers,
       mostBorrowed: scopedMostBorrowed,
       schoolYearSummaries,
+      monthlyReport,
+      yearOverallReport,
     }),
     [
       serverNow,
@@ -418,6 +472,8 @@ export default function ReportsPage() {
       topBorrowers,
       scopedMostBorrowed,
       schoolYearSummaries,
+      monthlyReport,
+      yearOverallReport,
     ]
   );
 
@@ -508,6 +564,112 @@ export default function ReportsPage() {
     const today = getServerDateString();
     const meta = buildReportMetaRows(REPORT_LABELS[reportType] ?? "Library Report");
 
+    if (reportType === "monthly") {
+      const rows: unknown[][] = [
+        ...meta,
+        [`Monthly Report — ${monthlyReport.monthLabel}`],
+        ["Week", "Date Range", "Borrowed", "Returned", "Overdue / Late", "Total Activity"],
+        ...monthlyReport.weeklyBreakdown.map((w) => [
+          w.shortLabel,
+          w.rangeLabel,
+          w.borrows,
+          w.returns,
+          w.overdue,
+          w.totalActivity,
+        ]),
+        [
+          "MONTH TOTAL",
+          monthlyReport.monthLabel,
+          monthlyReport.totalBorrows,
+          monthlyReport.totalReturns,
+          monthlyReport.overdueCount,
+          monthlyReport.totalActivity,
+        ],
+        [],
+        [`Transactions in ${monthlyReport.monthLabel}`],
+        [
+          "Material Title",
+          "Material Type",
+          "Category",
+          "Accession #",
+          "Student",
+          "Student #",
+          "Section",
+          "Activity",
+          "Borrowed Date & Time",
+          "Due Date & Time",
+          "Returned Date & Time",
+          "Status",
+        ],
+        ...monthlyReport.transactions.map((tx) => [
+          tx.bookTitle,
+          tx.materialType,
+          tx.category,
+          tx.accessionNumber,
+          tx.studentName,
+          tx.studentNumber,
+          tx.studentSection,
+          tx.activityType,
+          formatDateTime(tx.dateBorrowed),
+          formatDateTime(tx.dueDate),
+          formatDateTime(tx.dateReturned),
+          tx.statusLabel,
+        ]),
+      ];
+      downloadCsv(`bcas_monthly_report_${monthlyReport.monthKey}.csv`, rows);
+      return;
+    }
+
+    if (reportType === "year-overall") {
+      const rows: unknown[][] = [
+        ...meta,
+        [`Year Overall Report — ${yearOverallReport.year} (Monthly Comparison)`],
+        [
+          "Month",
+          "Borrowed",
+          "Returned",
+          "Overdue / Late",
+          "Total Activity",
+          "Unique Borrowers",
+          "Change vs. Prev Month",
+        ],
+        ...yearOverallReport.monthlyRows.map((m) => [
+          m.fullLabel,
+          m.borrows,
+          m.returns,
+          m.overdue,
+          m.totalActivity,
+          m.uniqueStudents,
+          m.changeDelta === null ? "—" : m.changeDelta,
+        ]),
+        [
+          `${yearOverallReport.year} TOTAL`,
+          yearOverallReport.totalBorrows,
+          yearOverallReport.totalReturns,
+          yearOverallReport.totalOverdue,
+          yearOverallReport.totalActivity,
+          yearOverallReport.uniqueStudents,
+          `Avg ${yearOverallReport.avgMonthlyActivity}/mo`,
+        ],
+        [],
+        [`Year Overall Report — ${yearOverallReport.year} (Weekly Comparison)`],
+        ["Week", "Date Range", "Borrowed", "Returned", "Overdue / Late", "Total Activity", "Unique Borrowers"],
+        ...yearOverallReport.weeklyRows
+          .filter((w) => w.totalActivity > 0)
+          .map((w) => [
+            `Week ${w.weekNumber}`,
+            `${w.rangeLabel}, ${yearOverallReport.year}`,
+            w.borrows,
+            w.returns,
+            w.overdue,
+            w.totalActivity,
+            w.uniqueStudents,
+          ]),
+      ];
+      downloadCsv(`bcas_year_overall_${yearOverallReport.year}.csv`, rows);
+      return;
+    }
+
     if (reportType === "circulation") {
       const rows: unknown[][] = [
         ...meta,
@@ -520,6 +682,16 @@ export default function ReportsPage() {
           r.returns,
           r.overdueDue,
           r.borrows + r.returns,
+        ]),
+        [],
+        [`Monthly Transactions Comparison (${yearOverallReport.year})`],
+        ["Month", "Borrowed", "Returned", "Overdue / Late", "Total Activity"],
+        ...yearOverallReport.monthlyRows.map((m) => [
+          m.fullLabel,
+          m.borrows,
+          m.returns,
+          m.overdue,
+          m.totalActivity,
         ]),
         [],
         ["Most Borrowed Titles"],
@@ -766,6 +938,8 @@ export default function ReportsPage() {
                 onChange={setReportType}
                 options={[
                   { label: "Circulation Summary", value: "circulation" },
+                  { label: "Monthly Report", value: "monthly" },
+                  { label: "Year Overall Report", value: "year-overall" },
                   { label: "Currently Borrowed (On Time)", value: "borrowed" },
                   { label: "Overdue Report", value: "overdue" },
                   { label: "Student Violations", value: "violations" },
@@ -789,7 +963,15 @@ export default function ReportsPage() {
               )}
               <div className="flex flex-wrap gap-2">
                 <button
-                  onClick={() => openExcelPreview("summary")}
+                  onClick={() =>
+                    openExcelPreview(
+                      reportType === "monthly"
+                        ? "monthly"
+                        : reportType === "year-overall"
+                        ? "year-overall"
+                        : "summary"
+                    )
+                  }
                   disabled={loading}
                   className="flex items-center gap-2 px-4 py-2 rounded-lg bg-emerald-700 text-white text-sm font-medium hover:bg-emerald-800 transition-colors disabled:opacity-50"
                 >
@@ -824,6 +1006,37 @@ export default function ReportsPage() {
             </>
           }
         />
+
+        {/* Quick Report View Switcher */}
+        <div className="mb-5 flex flex-wrap items-center gap-1.5 border-b border-slate-200 pb-3">
+          {[
+            { id: "circulation", label: "Overview" },
+            { id: "monthly", label: "Monthly Report" },
+            { id: "year-overall", label: "Year Overall Report" },
+            { id: "borrowed", label: "Borrowed" },
+            { id: "overdue", label: "Overdue" },
+            { id: "violations", label: "Violations" },
+            { id: "top-borrowers", label: "Top Borrowers" },
+            { id: "popular", label: "Popular" },
+            { id: "school-years", label: "School Years" },
+          ].map((tab) => {
+            const active = reportType === tab.id;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => setReportType(tab.id)}
+                className={`px-3 py-1.5 rounded-lg text-xs sm:text-sm font-medium transition-colors ${
+                  active
+                    ? "bg-emerald-700 text-white shadow-xs"
+                    : "bg-white text-slate-600 border border-slate-200 hover:bg-slate-50 hover:text-slate-900"
+                }`}
+              >
+                {tab.label}
+              </button>
+            );
+          })}
+        </div>
       </div>
 
       <div data-print-area>
@@ -835,15 +1048,25 @@ export default function ReportsPage() {
                 Batangas College of Arts and Sciences — Library
               </p>
               <h2 className="text-2xl font-bold text-slate-900 mt-0.5">
-                {REPORT_LABELS[reportType] ?? "Library Report"}
+                {reportType === "monthly"
+                  ? `Monthly Report — ${monthlyReport.monthLabel}`
+                  : reportType === "year-overall"
+                  ? `Year Overall Report — ${yearOverallReport.year}`
+                  : REPORT_LABELS[reportType] ?? "Library Report"}
               </h2>
             </div>
             <div className="text-right text-xs text-slate-500">
               <p>Generated: {formatDateTime(getServerNow().toISOString())}</p>
               <p>School Year: {schoolYearScopeLabel}</p>
-              <p>
-                Week: {WEEK_PRESET_LABELS[weekPreset]} ({selectedWeekBounds.rangeLabel})
-              </p>
+              {reportType === "monthly" ? (
+                <p>Report Period: {monthlyReport.monthLabel}</p>
+              ) : reportType === "year-overall" ? (
+                <p>Report Year: {yearOverallReport.year}</p>
+              ) : (
+                <p>
+                  Week: {WEEK_PRESET_LABELS[weekPreset]} ({selectedWeekBounds.rangeLabel})
+                </p>
+              )}
               <p>Prepared by: {preparedByLabel}</p>
             </div>
           </div>
@@ -852,21 +1075,63 @@ export default function ReportsPage() {
           </p>
         </div>
 
-        {/* Stats cards */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 print:grid-cols-4 gap-4 mb-6 animate-fade-in-up stagger-2">
-          {loading
-            ? Array.from({ length: 4 }).map((_, i) => (
-                <div key={i} className="bg-white rounded-xl border border-slate-200 p-5 animate-pulse">
-                  <div className="h-4 bg-slate-100 rounded w-24 mb-3" />
-                  <div className="h-8 bg-slate-100 rounded w-16" />
-                </div>
-              ))
-            : reportStats.map((stat) => (
-                <div key={stat.label} className="print-avoid-break">
-                  <StatsCard {...stat} />
-                </div>
-              ))}
-        </div>
+        {/* Stats cards (hidden on Monthly and Year Overall since those views render their own period-scoped KPIs) */}
+        {reportType !== "monthly" && reportType !== "year-overall" && (
+          <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 print:grid-cols-4 gap-4 mb-6 animate-fade-in-up stagger-2">
+            {loading
+              ? Array.from({ length: 4 }).map((_, i) => (
+                  <div key={i} className="bg-white rounded-xl border border-slate-200 p-5 animate-pulse">
+                    <div className="h-4 bg-slate-100 rounded w-24 mb-3" />
+                    <div className="h-8 bg-slate-100 rounded w-16" />
+                  </div>
+                ))
+              : reportStats.map((stat) => (
+                  <div key={stat.label} className="print-avoid-break">
+                    <StatsCard {...stat} />
+                  </div>
+                ))}
+          </div>
+        )}
+
+        {/* Monthly Report View */}
+        {reportType === "monthly" && (
+          <div className="mb-6">
+            <MonthlyReportSection
+              report={monthlyReport}
+              availableYears={availableReportYears}
+              loading={loading}
+              onSelectMonthYear={(year, monthIndex) =>
+                setReportMonthYear({ year, monthIndex })
+              }
+              onShiftMonth={handleShiftReportMonth}
+              onJumpCurrentMonth={() =>
+                setReportMonthYear({
+                  year: serverNow.getFullYear(),
+                  monthIndex: serverNow.getMonth(),
+                })
+              }
+              isCurrentMonth={
+                reportMonthYear.year === serverNow.getFullYear() &&
+                reportMonthYear.monthIndex === serverNow.getMonth()
+              }
+              onOpenExcelSheet={openExcelPreview}
+            />
+          </div>
+        )}
+
+        {/* Year Overall Report View */}
+        {reportType === "year-overall" && (
+          <div className="mb-6">
+            <YearOverallReportSection
+              report={yearOverallReport}
+              availableYears={availableReportYears}
+              loading={loading}
+              onSelectYear={setOverallYear}
+              onInspectMonth={handleInspectMonthFromYear}
+              onOpenExcelSheet={openExcelPreview}
+            />
+          </div>
+        )}
 
         {/* Top Borrowing Student Spotlight (shown on Circulation Summary) */}
         {reportType === "circulation" && !loading && topStudent && (
@@ -1017,6 +1282,65 @@ export default function ReportsPage() {
                 centerLabel="Overdue"
               />
             </div>
+          </div>
+        )}
+
+        {/* Monthly Transactions & Activities Comparison Bar Graph (shown on Circulation Summary) */}
+        {reportType === "circulation" && (
+          <div className="mb-6 animate-fade-in-up stagger-3 print:hidden">
+            <GroupedBarChartCard
+              title={`Monthly Library Transactions & Activities (${yearOverallReport.year})`}
+              subtitle="Per-month bar graph comparing borrowed materials, returns, and total circulation activities (Jan–Dec)"
+              heightClass="h-64 sm:h-72 min-h-[256px]"
+              headerRight={
+                <div className="flex flex-wrap items-center gap-2">
+                  <select
+                    aria-label="Select year for monthly bar graph"
+                    value={overallYear}
+                    onChange={(e) => setOverallYear(Number(e.target.value))}
+                    className="px-3 py-1.5 rounded-lg border border-slate-200 bg-white text-xs sm:text-sm font-semibold text-slate-700 focus:outline-none focus:ring-2 focus:ring-emerald-500/30 focus:border-emerald-500"
+                  >
+                    {availableReportYears.map((yr) => (
+                      <option key={yr} value={yr}>
+                        {yr}
+                      </option>
+                    ))}
+                  </select>
+                  <button
+                    type="button"
+                    onClick={() => setReportType("year-overall")}
+                    className="px-3 py-1.5 rounded-lg border border-emerald-200 bg-emerald-50 text-xs font-semibold text-emerald-800 hover:bg-emerald-100 transition-colors"
+                  >
+                    Full Year Comparison
+                  </button>
+                </div>
+              }
+              summaryItems={[
+                { label: `${yearOverallReport.year} Borrowed`, value: yearOverallReport.totalBorrows, tone: "emerald" },
+                { label: `${yearOverallReport.year} Returned`, value: yearOverallReport.totalReturns, tone: "blue" },
+                { label: "Total Activity", value: yearOverallReport.totalActivity, tone: "slate" },
+                {
+                  label: "Peak Month",
+                  value: yearOverallReport.peakMonth
+                    ? `${yearOverallReport.peakMonth.label.slice(0, 3)} (${yearOverallReport.peakMonth.totalActivity})`
+                    : "None",
+                  tone: "amber",
+                },
+              ]}
+              emptyMessage={`No transactions recorded in ${yearOverallReport.year}.`}
+              emptyHint="Select another year from the dropdown above to compare monthly activity."
+              data={yearOverallReport.monthlyRows}
+              xAxisKey="shortLabel"
+              bars={[
+                { dataKey: "borrows", fill: "#047857", name: "Borrowed" },
+                { dataKey: "returns", fill: "#3b82f6", name: "Returned" },
+                { dataKey: "totalActivity", fill: "#64748b", name: "Total Activity" },
+              ]}
+              tooltipLabelFormatter={(label, payload) => {
+                const full = payload?.[0]?.payload?.fullLabel;
+                return typeof full === "string" ? full : label;
+              }}
+            />
           </div>
         )}
 

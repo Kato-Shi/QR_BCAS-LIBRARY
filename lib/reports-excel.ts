@@ -20,6 +20,7 @@ import {
 } from "@/lib/supabase/violations";
 import { formatSchoolYearDateRange } from "@/lib/supabase/school-years";
 import { getServerDateString } from "@/lib/server-clock";
+import type { MonthlyReportData, YearOverallReport } from "@/lib/reports-period";
 
 // ── Date & Time Formatting ────────────────────────────────────
 
@@ -285,6 +286,8 @@ export interface FullLibraryReportInput {
   topBorrowers: TopBorrowerStudentRow[];
   mostBorrowed: MostBorrowedBookRow[];
   schoolYearSummaries: SchoolYearSummary[];
+  monthlyReport?: MonthlyReportData;
+  yearOverallReport?: YearOverallReport;
 }
 
 // ── In-App Workbook Preview Model ─────────────────────────────
@@ -336,6 +339,8 @@ export function buildFullReportPreviewSheets(
     topBorrowers,
     mostBorrowed,
     schoolYearSummaries,
+    monthlyReport,
+    yearOverallReport,
   } = input;
 
   const totalBorrowedCount = categorized.borrowedOnTime.length;
@@ -667,6 +672,82 @@ export function buildFullReportPreviewSheets(
     ],
   }));
 
+  // 10. Monthly Report preview rows
+  const monthlyPreviewRows: ExcelPreviewRow[] = monthlyReport
+    ? [
+        ...monthlyReport.weeklyBreakdown.map((w) => ({
+          cells: [
+            cell(w.shortLabel, "left", "bold"),
+            cell(w.rangeLabel),
+            cell(w.borrows, "right", w.borrows > 0 ? "emerald" : "muted"),
+            cell(w.returns, "right", w.returns > 0 ? "blue" : "muted"),
+            cell(w.overdue, "right", w.overdue > 0 ? "red" : "muted"),
+            cell(w.totalActivity, "right", "bold"),
+          ],
+        })),
+        {
+          isTotal: true,
+          cells: [
+            cell("MONTH TOTAL", "left", "bold"),
+            cell(monthlyReport.monthLabel, "left", "bold"),
+            cell(monthlyReport.totalBorrows, "right", "emerald"),
+            cell(monthlyReport.totalReturns, "right", "blue"),
+            cell(
+              monthlyReport.overdueCount,
+              "right",
+              monthlyReport.overdueCount > 0 ? "red" : "default"
+            ),
+            cell(monthlyReport.totalActivity, "right", "bold"),
+          ],
+        },
+      ]
+    : [];
+
+  // 11. Year Overall Report preview rows (Month-by-Month comparison)
+  const yearOverallPreviewRows: ExcelPreviewRow[] = yearOverallReport
+    ? [
+        ...yearOverallReport.monthlyRows.map((m) => ({
+          cells: [
+            cell(m.fullLabel, "left", "bold"),
+            cell(m.borrows, "right", m.borrows > 0 ? "emerald" : "muted"),
+            cell(m.returns, "right", m.returns > 0 ? "blue" : "muted"),
+            cell(m.overdue, "right", m.overdue > 0 ? "red" : "muted"),
+            cell(m.totalActivity, "right", "bold"),
+            cell(m.uniqueStudents, "right"),
+            cell(
+              m.changeDelta === null
+                ? "—"
+                : m.changeDelta > 0
+                ? `+${m.changeDelta}`
+                : String(m.changeDelta),
+              "right",
+              m.changeDelta && m.changeDelta > 0
+                ? "emerald"
+                : m.changeDelta && m.changeDelta < 0
+                ? "amber"
+                : "muted"
+            ),
+          ],
+        })),
+        {
+          isTotal: true,
+          cells: [
+            cell(`${yearOverallReport.year} TOTAL`, "left", "bold"),
+            cell(yearOverallReport.totalBorrows, "right", "emerald"),
+            cell(yearOverallReport.totalReturns, "right", "blue"),
+            cell(
+              yearOverallReport.totalOverdue,
+              "right",
+              yearOverallReport.totalOverdue > 0 ? "red" : "default"
+            ),
+            cell(yearOverallReport.totalActivity, "right", "bold"),
+            cell(yearOverallReport.uniqueStudents, "right", "bold"),
+            cell(`Avg ${yearOverallReport.avgMonthlyActivity}/mo`, "right", "muted"),
+          ],
+        },
+      ]
+    : [];
+
   return [
     {
       id: "summary",
@@ -843,6 +924,51 @@ export function buildFullReportPreviewSheets(
       ],
       rows: syRows,
     },
+    ...(monthlyReport
+      ? [
+          {
+            id: "monthly",
+            name: `Monthly (${monthlyReport.monthName.slice(0, 3)} ${monthlyReport.year})`,
+            description: `Weekly circulation breakdown for ${monthlyReport.monthLabel} (${monthlyReport.uniqueStudents} unique borrower${monthlyReport.uniqueStudents === 1 ? "" : "s"}).`,
+            countBadge: String(monthlyReport.totalActivity),
+            badgeTone: "emerald" as const,
+            headers: [
+              { label: "Week" },
+              { label: "Dates" },
+              { label: "Borrowed", align: "right" as const },
+              { label: "Returned", align: "right" as const },
+              { label: "Overdue / Late", align: "right" as const },
+              { label: "Total Activity", align: "right" as const },
+            ],
+            rows: monthlyPreviewRows,
+            summaryNote: `Busiest week: ${monthlyReport.busiestWeekLabel}`,
+          },
+        ]
+      : []),
+    ...(yearOverallReport
+      ? [
+          {
+            id: "year-overall",
+            name: `Year Overall (${yearOverallReport.year})`,
+            description: `Month-by-month comparison across ${yearOverallReport.year} (${yearOverallReport.activeMonthsCount} active month${yearOverallReport.activeMonthsCount === 1 ? "" : "s"}).`,
+            countBadge: String(yearOverallReport.totalActivity),
+            badgeTone: "blue" as const,
+            headers: [
+              { label: "Month" },
+              { label: "Borrowed", align: "right" as const },
+              { label: "Returned", align: "right" as const },
+              { label: "Overdue / Late", align: "right" as const },
+              { label: "Total Activity", align: "right" as const },
+              { label: "Unique Borrowers", align: "right" as const },
+              { label: "vs. Prev Month", align: "right" as const },
+            ],
+            rows: yearOverallPreviewRows,
+            summaryNote: yearOverallReport.peakMonth
+              ? `Peak month: ${yearOverallReport.peakMonth.label} (${yearOverallReport.peakMonth.totalActivity} total activity)`
+              : `No activity recorded in ${yearOverallReport.year}.`,
+          },
+        ]
+      : []),
   ];
 }
 
@@ -987,6 +1113,8 @@ export async function exportFullLibraryExcel(
     topBorrowers,
     mostBorrowed,
     schoolYearSummaries,
+    monthlyReport,
+    yearOverallReport,
   } = input;
 
   const generatedStamp = formatDateTime(generatedAt.toISOString());
@@ -1586,6 +1714,116 @@ export async function exportFullLibraryExcel(
         { width: 18 },
       ],
     },
+    ...(monthlyReport
+      ? [
+          {
+            sheet: `Monthly ${monthlyReport.monthName.slice(0, 3)} ${monthlyReport.year}`,
+            data: [
+              bannerRow(`MONTHLY REPORT — ${monthlyReport.monthLabel.toUpperCase()}`, 6, "#065F46"),
+              subtitleRow(metaLine, 6),
+              tableHeaderRow([
+                { label: "Week" },
+                { label: "Date Range" },
+                { label: "Borrowed", align: "right" },
+                { label: "Returned", align: "right" },
+                { label: "Overdue / Late", align: "right" },
+                { label: "Total Activity", align: "right" },
+              ]),
+              ...monthlyReport.weeklyBreakdown.map((w, i) => {
+                const bg = i % 2 === 1 ? "#F8FAFC" : undefined;
+                return [
+                  strCell(w.shortLabel, { fontWeight: "bold", backgroundColor: bg }),
+                  strCell(w.rangeLabel, { backgroundColor: bg }),
+                  numCell(w.borrows, { textColor: "#047857", backgroundColor: bg }),
+                  numCell(w.returns, { textColor: "#1D4ED8", backgroundColor: bg }),
+                  numCell(w.overdue, { textColor: w.overdue > 0 ? "#B91C1C" : "#64748B", backgroundColor: bg }),
+                  numCell(w.totalActivity, { fontWeight: "bold", backgroundColor: bg }),
+                ];
+              }),
+              [
+                strCell("MONTH TOTAL", { fontWeight: "bold", backgroundColor: "#ECFDF5" }),
+                strCell(monthlyReport.monthLabel, { fontWeight: "bold", backgroundColor: "#ECFDF5" }),
+                numCell(monthlyReport.totalBorrows, { fontWeight: "bold", textColor: "#047857", backgroundColor: "#ECFDF5" }),
+                numCell(monthlyReport.totalReturns, { fontWeight: "bold", textColor: "#1D4ED8", backgroundColor: "#ECFDF5" }),
+                numCell(monthlyReport.overdueCount, { fontWeight: "bold", textColor: monthlyReport.overdueCount > 0 ? "#B91C1C" : "#334155", backgroundColor: "#ECFDF5" }),
+                numCell(monthlyReport.totalActivity, { fontWeight: "bold", backgroundColor: "#ECFDF5" }),
+              ],
+            ] as Row[],
+            orientation: "landscape" as const,
+            stickyRowsCount: 3,
+            columns: [
+              { width: 16 },
+              { width: 22 },
+              { width: 16 },
+              { width: 16 },
+              { width: 18 },
+              { width: 18 },
+            ],
+          },
+        ]
+      : []),
+    ...(yearOverallReport
+      ? [
+          {
+            sheet: `Year Overall ${yearOverallReport.year}`,
+            data: [
+              bannerRow(`YEAR OVERALL REPORT — ${yearOverallReport.year} (MONTHLY COMPARISON)`, 7, "#1E3A8A"),
+              subtitleRow(metaLine, 7),
+              tableHeaderRow(
+                [
+                  { label: "Month" },
+                  { label: "Borrowed", align: "right" },
+                  { label: "Returned", align: "right" },
+                  { label: "Overdue / Late", align: "right" },
+                  { label: "Total Activity", align: "right" },
+                  { label: "Unique Borrowers", align: "right" },
+                  { label: "Change vs. Prev Month", align: "right" },
+                ],
+                "#1D4ED8"
+              ),
+              ...yearOverallReport.monthlyRows.map((m, i) => {
+                const bg = i % 2 === 1 ? "#F8FAFC" : undefined;
+                return [
+                  strCell(m.fullLabel, { fontWeight: "bold", backgroundColor: bg }),
+                  numCell(m.borrows, { textColor: "#047857", backgroundColor: bg }),
+                  numCell(m.returns, { textColor: "#1D4ED8", backgroundColor: bg }),
+                  numCell(m.overdue, { textColor: m.overdue > 0 ? "#B91C1C" : "#64748B", backgroundColor: bg }),
+                  numCell(m.totalActivity, { fontWeight: "bold", backgroundColor: bg }),
+                  numCell(m.uniqueStudents, { backgroundColor: bg }),
+                  strCell(
+                    m.changeDelta === null
+                      ? "—"
+                      : m.changeDelta > 0
+                      ? `+${m.changeDelta}`
+                      : String(m.changeDelta),
+                    { align: "right", backgroundColor: bg }
+                  ),
+                ];
+              }),
+              [
+                strCell(`${yearOverallReport.year} TOTAL`, { fontWeight: "bold", backgroundColor: "#EFF6FF" }),
+                numCell(yearOverallReport.totalBorrows, { fontWeight: "bold", textColor: "#047857", backgroundColor: "#EFF6FF" }),
+                numCell(yearOverallReport.totalReturns, { fontWeight: "bold", textColor: "#1D4ED8", backgroundColor: "#EFF6FF" }),
+                numCell(yearOverallReport.totalOverdue, { fontWeight: "bold", textColor: yearOverallReport.totalOverdue > 0 ? "#B91C1C" : "#334155", backgroundColor: "#EFF6FF" }),
+                numCell(yearOverallReport.totalActivity, { fontWeight: "bold", backgroundColor: "#EFF6FF" }),
+                numCell(yearOverallReport.uniqueStudents, { fontWeight: "bold", backgroundColor: "#EFF6FF" }),
+                strCell(`Avg ${yearOverallReport.avgMonthlyActivity}/mo`, { align: "right", fontWeight: "bold", backgroundColor: "#EFF6FF" }),
+              ],
+            ] as Row[],
+            orientation: "landscape" as const,
+            stickyRowsCount: 3,
+            columns: [
+              { width: 22 },
+              { width: 15 },
+              { width: 15 },
+              { width: 18 },
+              { width: 18 },
+              { width: 18 },
+              { width: 22 },
+            ],
+          },
+        ]
+      : []),
   ];
 
   const filename = `BCAS_Library_Full_Report_${weekBounds.isoStart}_to_${weekBounds.isoEnd}_${getServerDateString()}.xlsx`;

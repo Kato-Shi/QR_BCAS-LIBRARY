@@ -1,10 +1,17 @@
 import type { Book, BookWithClassification, MaterialType } from "@/lib/types";
+import {
+  extractCoverFromNotes,
+  getSafeCoverImageSrc,
+  stripCoverTag,
+} from "@/lib/book-covers";
 
 export const LIBRARY_MATERIAL_TYPES = [
   "Book",
   "Magazine",
   "Journal",
   "Newspaper",
+  "Map",
+  "Globe",
   "Thesis",
   "Other Material",
 ] as const;
@@ -58,6 +65,24 @@ export const MATERIAL_TYPE_META: Record<LibraryMaterialType, MaterialTypeMeta> =
     notesPlaceholder: "Issue Date, Edition, Section...",
     badgeClass: "bg-slate-100 text-slate-700 border border-slate-300",
   },
+  Map: {
+    value: "Map",
+    label: "Map",
+    plural: "Maps",
+    creatorLabel: "Cartographer / Publisher",
+    creatorPlaceholder: "e.g. NAMRIA / National Geographic",
+    notesPlaceholder: "Scale, Region, Year, Wall/Folded format...",
+    badgeClass: "bg-cyan-50 text-cyan-800 border border-cyan-200",
+  },
+  Globe: {
+    value: "Globe",
+    label: "Globe",
+    plural: "Globes",
+    creatorLabel: "Manufacturer / Publisher",
+    creatorPlaceholder: "e.g. Replogle Globes",
+    notesPlaceholder: "Diameter, Type (Political/Physical), Stand & condition...",
+    badgeClass: "bg-indigo-50 text-indigo-700 border border-indigo-200",
+  },
   Thesis: {
     value: "Thesis",
     label: "Thesis",
@@ -73,7 +98,7 @@ export const MATERIAL_TYPE_META: Record<LibraryMaterialType, MaterialTypeMeta> =
     plural: "Other Materials",
     creatorLabel: "Creator / Source",
     creatorPlaceholder: "e.g. Department of Education",
-    notesPlaceholder: "Format (DVD, Map, Pamphlet, Kit, Audio) & details...",
+    notesPlaceholder: "Format (DVD, Chart, Pamphlet, Kit, Audio) & details...",
     badgeClass: "bg-teal-50 text-teal-700 border border-teal-200",
   },
 };
@@ -97,6 +122,13 @@ export function normalizeMaterialType(
     case "newspaper":
     case "newspapers":
       return "Newspaper";
+    case "map":
+    case "maps":
+    case "atlas":
+      return "Map";
+    case "globe":
+    case "globes":
+      return "Globe";
     case "thesis":
     case "theses":
     case "dissertation":
@@ -118,28 +150,28 @@ export function getMaterialMeta(type: MaterialType | string | null | undefined):
 
 export function stripMaterialTag(notes: string | null | undefined): string | null {
   if (!notes) return null;
-  const cleaned = notes.replace(MATERIAL_TAG_REGEX, "").trim();
-  return cleaned.length > 0 ? cleaned : null;
+  const withoutMaterial = notes.replace(MATERIAL_TAG_REGEX, "").trim();
+  return stripCoverTag(withoutMaterial);
 }
 
 export function encodeMaterialInNotes(
   materialType: LibraryMaterialType,
   notes: string | null | undefined
 ): string | null {
-  const cleanNotes = stripMaterialTag(notes);
-  if (materialType === "Book") return cleanNotes;
-  return cleanNotes
+  const cleanNotes = notes ? notes.replace(MATERIAL_TAG_REGEX, "").trim() : null;
+  if (materialType === "Book") return cleanNotes && cleanNotes.length > 0 ? cleanNotes : null;
+  return cleanNotes && cleanNotes.length > 0
     ? `[Material: ${materialType}] ${cleanNotes}`
     : `[Material: ${materialType}]`;
 }
 
 /**
- * Hydrates a raw book row from Supabase so both native enum values (post-migration 008)
- * and fallback-tagged `Non-Book` rows (pre-migration 008) present the exact material type
+ * Hydrates a raw book row from Supabase so both native enum/column values
+ * and fallback-tagged notes rows present the exact material type, safe cover_image_url,
  * and clean user-facing notes everywhere in the app.
  */
 export function normalizeBookMaterial<
-  T extends Pick<Book, "material_type" | "notes">
+  T extends Pick<Book, "material_type" | "notes"> & { cover_image_url?: string | null }
 >(row: T): T {
   if (!row) return row;
 
@@ -156,9 +188,13 @@ export function normalizeBookMaterial<
     resolvedType = normalizeMaterialType(rawType);
   }
 
+  const nativeCover = getSafeCoverImageSrc(row.cover_image_url);
+  const fallbackCover = extractCoverFromNotes(rawNotes);
+
   return {
     ...row,
     material_type: resolvedType,
+    cover_image_url: nativeCover ?? fallbackCover ?? null,
     notes: stripMaterialTag(rawNotes),
   };
 }

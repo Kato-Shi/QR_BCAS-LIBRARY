@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect, useCallback } from "react";
+import { useState, useEffect, useCallback, useRef } from "react";
 import { QRCodeSVG } from "qrcode.react";
 import {
   Search,
@@ -14,6 +14,9 @@ import {
   Trash2,
   Printer,
   X,
+  Upload,
+  Image as ImageIcon,
+  Loader2,
 } from "lucide-react";
 import { getBooks, createBook, updateBook, deleteBook } from "@/lib/supabase/books";
 import { getClassifications } from "@/lib/supabase/classifications";
@@ -26,6 +29,10 @@ import {
   LIBRARY_MATERIAL_TYPES,
   normalizeMaterialType,
 } from "@/lib/materials";
+import {
+  getSafeCoverImageSrc,
+  processCoverImageFile,
+} from "@/lib/book-covers";
 import Modal, { ConfirmModal } from "@/components/ui/modal";
 import type { BookWithClassification, Classification, BookStatus, MaterialType, StaffRole } from "@/lib/types";
 
@@ -46,6 +53,7 @@ interface BookForm {
   status: BookStatus;
   is_library_use_only: boolean;
   notes: string;
+  cover_image_url: string | null;
 }
 
 const emptyForm: BookForm = {
@@ -58,6 +66,7 @@ const emptyForm: BookForm = {
   status: "Available",
   is_library_use_only: false,
   notes: "",
+  cover_image_url: null,
 };
 
 interface BookFormModalProps {
@@ -88,6 +97,38 @@ function BookFormModal({
   onClose,
 }: BookFormModalProps) {
   const materialMeta = getMaterialMeta(form.material_type);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const [uploadingCover, setUploadingCover] = useState(false);
+  const [coverError, setCoverError] = useState<string | null>(null);
+
+  const safeCoverPreview = getSafeCoverImageSrc(form.cover_image_url);
+
+  const handleCoverFileChange = async (
+    e: React.ChangeEvent<HTMLInputElement>
+  ) => {
+    const file = e.target.files?.[0];
+    // Reset input value so re-selecting the same file still fires onChange
+    e.target.value = "";
+    if (!file) return;
+
+    setCoverError(null);
+    setUploadingCover(true);
+    try {
+      const processed = await processCoverImageFile(file);
+      setForm({ ...form, cover_image_url: processed });
+    } catch (err: unknown) {
+      setCoverError(
+        err instanceof Error ? err.message : "Failed to process cover image."
+      );
+    } finally {
+      setUploadingCover(false);
+    }
+  };
+
+  const handleRemoveCover = () => {
+    setCoverError(null);
+    setForm({ ...form, cover_image_url: null });
+  };
 
   return (
     <Modal
@@ -98,7 +139,7 @@ function BookFormModal({
       footer={
         <>
           <button type="button" onClick={onClose} className="px-4 py-2 rounded-lg border border-slate-200 text-sm font-medium text-slate-700 hover:bg-slate-50 transition-colors">Cancel</button>
-          <button type="submit" form="book-form" disabled={submitting} className="px-4 py-2 rounded-lg bg-emerald-700 text-white text-sm font-medium hover:bg-emerald-800 transition-colors disabled:opacity-50">
+          <button type="submit" form="book-form" disabled={submitting || uploadingCover} className="px-4 py-2 rounded-lg bg-emerald-700 text-white text-sm font-medium hover:bg-emerald-800 transition-colors disabled:opacity-50">
             {submitting ? "Saving..." : isEdit ? "Save Changes" : `Add ${materialMeta.label}`}
           </button>
         </>
@@ -108,6 +149,71 @@ function BookFormModal({
         {formError && (
           <div className="p-3 rounded-lg bg-red-50 border border-red-200 text-sm text-red-700">{formError}</div>
         )}
+
+        {/* Front Cover Image Upload */}
+        <div className="p-3.5 rounded-xl border border-slate-200 bg-slate-50/70">
+          <div className="flex items-start gap-4">
+            <div className="w-20 h-28 rounded-lg border border-slate-200 bg-white overflow-hidden flex items-center justify-center shrink-0 shadow-xs">
+              {uploadingCover ? (
+                <Loader2 className="w-5 h-5 text-emerald-600 animate-spin" />
+              ) : safeCoverPreview ? (
+                /* eslint-disable-next-line @next/next/no-img-element */
+                <img
+                  src={safeCoverPreview}
+                  alt={form.title ? `${form.title} front cover` : "Material front cover preview"}
+                  referrerPolicy="no-referrer"
+                  className="w-full h-full object-cover"
+                />
+              ) : (
+                <div className="flex flex-col items-center justify-center text-slate-300 px-1 text-center">
+                  <ImageIcon className="w-6 h-6" />
+                  <span className="text-[10px] text-slate-400 mt-1 leading-tight">No Cover</span>
+                </div>
+              )}
+            </div>
+            <div className="flex-1 min-w-0">
+              <label className="block text-sm font-medium text-slate-700">
+                Front Cover Image
+              </label>
+              <p className="text-xs text-slate-500 mt-0.5">
+                Optional visual reference for this {materialMeta.label.toLowerCase()}. Supports JPG, PNG, WebP, or GIF (max 8 MB).
+              </p>
+              <input
+                ref={fileInputRef}
+                type="file"
+                accept="image/jpeg,image/png,image/webp,image/gif"
+                onChange={handleCoverFileChange}
+                className="hidden"
+              />
+              <div className="flex flex-wrap items-center gap-2 mt-3">
+                <button
+                  type="button"
+                  disabled={uploadingCover || submitting}
+                  onClick={() => fileInputRef.current?.click()}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 bg-white text-xs font-medium text-slate-700 hover:bg-slate-100 transition-colors disabled:opacity-50"
+                >
+                  <Upload className="w-3.5 h-3.5" />
+                  {safeCoverPreview ? "Change Cover" : "Upload Cover"}
+                </button>
+                {safeCoverPreview && (
+                  <button
+                    type="button"
+                    disabled={uploadingCover || submitting}
+                    onClick={handleRemoveCover}
+                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-red-200 bg-white text-xs font-medium text-red-600 hover:bg-red-50 transition-colors disabled:opacity-50"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                    Remove
+                  </button>
+                )}
+              </div>
+              {coverError && (
+                <p className="text-xs text-red-600 mt-2">{coverError}</p>
+              )}
+            </div>
+          </div>
+        </div>
+
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>
               <label className="block text-sm font-medium text-slate-700 mb-1">Material Type *</label>
@@ -192,6 +298,7 @@ export default function BooksPage() {
   const [formError, setFormError] = useState<string | null>(null);
 
   const [printingBook, setPrintingBook] = useState<BookWithClassification | null>(null);
+  const [previewCoverBook, setPreviewCoverBook] = useState<BookWithClassification | null>(null);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [showBulkPrint, setShowBulkPrint] = useState(false);
 
@@ -311,6 +418,7 @@ export default function BooksPage() {
       status: book.status,
       is_library_use_only: book.is_library_use_only,
       notes: book.notes ?? "",
+      cover_image_url: book.cover_image_url ?? null,
     });
     setEditingBook(book);
     setFormError(null);
@@ -336,6 +444,7 @@ export default function BooksPage() {
         status: form.status,
         is_library_use_only: form.is_library_use_only,
         notes: form.notes || null,
+        cover_image_url: form.cover_image_url,
       });
       setShowAddModal(false);
       await fetchData();
@@ -367,6 +476,7 @@ export default function BooksPage() {
         status: form.status,
         is_library_use_only: form.is_library_use_only,
         notes: form.notes || null,
+        cover_image_url: form.cover_image_url,
       });
       setShowEditModal(false);
       setEditingBook(null);
@@ -461,7 +571,7 @@ export default function BooksPage() {
             Library Materials
           </h2>
           <p className="text-sm text-slate-500 mt-1">
-            Manage books, magazines, journals, newspapers, theses, and other materials.
+            Manage books, magazines, journals, newspapers, maps, globes, theses, and other materials.
           </p>
         </div>
         <div className="flex items-center gap-3">
@@ -660,30 +770,77 @@ export default function BooksPage() {
                         />
                       </td>
                       <td className="px-4 py-4 hidden sm:table-cell">
-                        <div className="w-10 h-14 rounded bg-slate-100 border border-slate-200 flex items-center justify-center">
-                          <BookCopy className="w-5 h-5 text-slate-300" />
-                        </div>
+                        {(() => {
+                          const coverSrc = getSafeCoverImageSrc(book.cover_image_url);
+                          if (coverSrc) {
+                            return (
+                              <button
+                                type="button"
+                                onClick={() => setPreviewCoverBook(book)}
+                                title={`View cover for ${book.title}`}
+                                className="w-10 h-14 rounded overflow-hidden bg-slate-100 border border-slate-200 shadow-xs hover:ring-2 hover:ring-emerald-500 transition-all cursor-pointer block"
+                              >
+                                {/* eslint-disable-next-line @next/next/no-img-element */}
+                                <img
+                                  src={coverSrc}
+                                  alt={`${book.title} cover`}
+                                  referrerPolicy="no-referrer"
+                                  className="w-full h-full object-cover"
+                                />
+                              </button>
+                            );
+                          }
+                          return (
+                            <div className="w-10 h-14 rounded bg-slate-100 border border-slate-200 flex items-center justify-center">
+                              <BookCopy className="w-5 h-5 text-slate-300" />
+                            </div>
+                          );
+                        })()}
                       </td>
                       <td className="px-4 py-4">
-                        <div className="flex flex-wrap items-center gap-1.5 mb-0.5">
-                          <span
-                            className={`inline-flex px-1.5 py-0.5 rounded text-[10px] font-semibold ${
-                              getMaterialMeta(book.material_type).badgeClass
-                            }`}
-                          >
-                            {getMaterialMeta(book.material_type).label}
-                          </span>
-                          {book.is_library_use_only && (
-                            <span className="inline-flex px-1.5 py-0.5 rounded text-[10px] font-medium bg-slate-100 text-slate-600 border border-slate-200">
-                              Library Use Only
-                            </span>
-                          )}
+                        <div className="flex items-start gap-3">
+                          {(() => {
+                            const coverSrc = getSafeCoverImageSrc(book.cover_image_url);
+                            if (!coverSrc) return null;
+                            return (
+                              <button
+                                type="button"
+                                onClick={() => setPreviewCoverBook(book)}
+                                title={`View cover for ${book.title}`}
+                                className="sm:hidden w-9 h-12 rounded overflow-hidden bg-slate-100 border border-slate-200 shrink-0"
+                              >
+                                {/* eslint-disable-next-line @next/next/no-img-element */}
+                                <img
+                                  src={coverSrc}
+                                  alt={`${book.title} cover`}
+                                  referrerPolicy="no-referrer"
+                                  className="w-full h-full object-cover"
+                                />
+                              </button>
+                            );
+                          })()}
+                          <div className="min-w-0">
+                            <div className="flex flex-wrap items-center gap-1.5 mb-0.5">
+                              <span
+                                className={`inline-flex px-1.5 py-0.5 rounded text-[10px] font-semibold ${
+                                  getMaterialMeta(book.material_type).badgeClass
+                                }`}
+                              >
+                                {getMaterialMeta(book.material_type).label}
+                              </span>
+                              {book.is_library_use_only && (
+                                <span className="inline-flex px-1.5 py-0.5 rounded text-[10px] font-medium bg-slate-100 text-slate-600 border border-slate-200">
+                                  Library Use Only
+                                </span>
+                              )}
+                            </div>
+                            <p className="font-medium text-slate-900">{book.title}</p>
+                            <p className="text-xs text-slate-500 mt-0.5">{book.author}</p>
+                            <p className="text-xs text-slate-400 mt-0.5 md:hidden">
+                              {book.classifications?.name}
+                            </p>
+                          </div>
                         </div>
-                        <p className="font-medium text-slate-900">{book.title}</p>
-                        <p className="text-xs text-slate-500 mt-0.5">{book.author}</p>
-                        <p className="text-xs text-slate-400 mt-0.5 md:hidden">
-                          {book.classifications?.name}
-                        </p>
                       </td>
                       <td className="px-4 py-4 text-slate-600 hidden md:table-cell">
                         {book.classifications?.name}
@@ -838,7 +995,7 @@ export default function BooksPage() {
       <BookFormModal
         open={showAddModal}
         title="Add Library Material"
-        subtitle="Add a book, magazine, journal, newspaper, thesis, or other material."
+        subtitle="Add a book, magazine, journal, newspaper, map, globe, thesis, or other material."
         form={form}
         setForm={setForm}
         formError={formError}
@@ -874,6 +1031,70 @@ export default function BooksPage() {
         confirmLabel="Delete"
         confirming={deleting}
       />
+
+      {/* Cover Preview Lightbox Modal */}
+      <Modal
+        open={!!previewCoverBook}
+        onClose={() => setPreviewCoverBook(null)}
+        title={previewCoverBook?.title ?? "Front Cover"}
+        subtitle={
+          previewCoverBook
+            ? `${previewCoverBook.author} • Accession #${previewCoverBook.accession_number}`
+            : undefined
+        }
+        size="sm"
+        footer={
+          <button
+            type="button"
+            onClick={() => setPreviewCoverBook(null)}
+            className="px-4 py-2 rounded-lg border border-slate-200 text-sm font-medium text-slate-700 hover:bg-slate-50 transition-colors"
+          >
+            Close
+          </button>
+        }
+      >
+        {previewCoverBook && (() => {
+          const coverSrc = getSafeCoverImageSrc(previewCoverBook.cover_image_url);
+          return (
+            <div className="flex flex-col items-center">
+              {coverSrc ? (
+                /* eslint-disable-next-line @next/next/no-img-element */
+                <img
+                  src={coverSrc}
+                  alt={`${previewCoverBook.title} front cover`}
+                  referrerPolicy="no-referrer"
+                  className="max-h-[55vh] w-auto rounded-lg border border-slate-200 shadow-sm object-contain bg-slate-50"
+                />
+              ) : (
+                <div className="w-40 h-56 rounded-lg bg-slate-100 border border-slate-200 flex items-center justify-center">
+                  <BookCopy className="w-10 h-10 text-slate-300" />
+                </div>
+              )}
+              <div className="mt-4 flex flex-wrap items-center justify-center gap-2 text-xs">
+                <span
+                  className={`inline-flex px-2 py-0.5 rounded font-semibold ${
+                    getMaterialMeta(previewCoverBook.material_type).badgeClass
+                  }`}
+                >
+                  {getMaterialMeta(previewCoverBook.material_type).label}
+                </span>
+                <span
+                  className={`inline-flex px-2 py-0.5 rounded font-semibold ${
+                    statusStyles[previewCoverBook.status] ?? "bg-slate-100 text-slate-600"
+                  }`}
+                >
+                  {previewCoverBook.status}
+                </span>
+                {previewCoverBook.shelf_location && (
+                  <span className="font-mono text-slate-500">
+                    Shelf: {previewCoverBook.shelf_location}
+                  </span>
+                )}
+              </div>
+            </div>
+          );
+        })()}
+      </Modal>
 
       {/* Print QR Modal */}
       <Modal

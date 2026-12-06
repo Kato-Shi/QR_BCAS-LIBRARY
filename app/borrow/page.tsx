@@ -8,6 +8,7 @@ import { getStudentByNumber } from "@/lib/supabase/students";
 import { borrowBook } from "@/lib/supabase/transactions";
 import { formatOrdinal, getStudentViolationStatus } from "@/lib/supabase/violations";
 import { getMaterialMeta } from "@/lib/materials";
+import { getSafeCoverImageSrc } from "@/lib/book-covers";
 import { formatDateTime } from "@/lib/reports-excel";
 import type { BookWithClassification, Student, StudentViolationStatus } from "@/lib/types";
 
@@ -150,7 +151,7 @@ function BorrowForm() {
             <>
               {/* Material Info */}
               <div className="mb-5 p-4 rounded-lg bg-slate-50 border border-slate-200">
-                <div className="flex items-center justify-between gap-2 mb-1">
+                <div className="flex items-center justify-between gap-2 mb-2">
                   <p className="text-xs text-slate-400 uppercase tracking-wide">Material Details</p>
                   {book && (
                     <span
@@ -162,17 +163,34 @@ function BorrowForm() {
                     </span>
                   )}
                 </div>
-                <p className="text-sm font-semibold text-slate-900">{book?.title}</p>
-                <p className="text-xs text-slate-500 mt-0.5">{book?.author}</p>
-                <p className="text-xs text-slate-400 mt-0.5">Accession #: {book?.accession_number}</p>
-                {book?.is_library_use_only && (
-                  <p className="text-xs text-amber-600 font-medium mt-2">Library Use Only — cannot be borrowed</p>
-                )}
-                {book?.status !== "Available" && (
-                  <p className="text-xs text-red-600 font-medium mt-1">
-                    Status: {book?.status} — not available for borrowing
-                  </p>
-                )}
+                <div className="flex items-start gap-3.5">
+                  {(() => {
+                    const coverSrc = getSafeCoverImageSrc(book?.cover_image_url);
+                    if (!coverSrc) return null;
+                    return (
+                      /* eslint-disable-next-line @next/next/no-img-element */
+                      <img
+                        src={coverSrc}
+                        alt={book ? `${book.title} front cover` : "Material cover"}
+                        referrerPolicy="no-referrer"
+                        className="w-16 h-24 rounded-md border border-slate-200 object-cover bg-white shrink-0 shadow-xs"
+                      />
+                    );
+                  })()}
+                  <div className="min-w-0 flex-1">
+                    <p className="text-sm font-semibold text-slate-900">{book?.title}</p>
+                    <p className="text-xs text-slate-500 mt-0.5">{book?.author}</p>
+                    <p className="text-xs text-slate-400 mt-0.5">Accession #: {book?.accession_number}</p>
+                    {book?.is_library_use_only && (
+                      <p className="text-xs text-amber-600 font-medium mt-2">Library Use Only — cannot be borrowed</p>
+                    )}
+                    {book?.status !== "Available" && (
+                      <p className="text-xs text-red-600 font-medium mt-1">
+                        Status: {book?.status} — not available for borrowing
+                      </p>
+                    )}
+                  </div>
+                </div>
               </div>
 
               {/* Student ID Input */}

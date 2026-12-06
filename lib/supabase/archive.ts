@@ -7,6 +7,11 @@ import {
   normalizeMaterialType,
   stripMaterialTag,
 } from "@/lib/materials";
+import {
+  encodeCoverInNotes,
+  getSafeCoverImageSrc,
+  isMissingCoverColumnError,
+} from "@/lib/book-covers";
 import type { ActorInfo, ArchivedRecord } from "@/lib/types";
 
 const supabase = createClient();
@@ -144,30 +149,56 @@ export async function restoreArchivedBook(
 
   const resolvedType = normalizeMaterialType(String(snapshot.material_type ?? "Book"));
   const cleanNotes = stripMaterialTag(typeof snapshot.notes === "string" ? snapshot.notes : null);
+  const safeCover = getSafeCoverImageSrc(
+    typeof snapshot.cover_image_url === "string" ? snapshot.cover_image_url : null
+  );
 
-  const payload: Record<string, unknown> = {
-    title: snapshot.title,
-    author: snapshot.author,
-    accession_number: snapshot.accession_number,
-    classification_id: snapshot.classification_id,
-    shelf_location: snapshot.shelf_location ?? null,
-    material_type: resolvedType,
-    status: "Available",
-    is_library_use_only: snapshot.is_library_use_only ?? false,
-    notes: cleanNotes,
+  let useMaterialFallback = false;
+  let useCoverFallback = false;
+
+  const buildPayload = (accession: unknown) => {
+    let notesVal = cleanNotes;
+    if (useCoverFallback && safeCover) {
+      notesVal = encodeCoverInNotes(safeCover, notesVal);
+    }
+    if (useMaterialFallback && resolvedType !== "Book") {
+      notesVal = encodeMaterialInNotes(resolvedType, notesVal);
+    }
+    const row: Record<string, unknown> = {
+      title: snapshot.title,
+      author: snapshot.author,
+      accession_number: accession,
+      classification_id: snapshot.classification_id,
+      shelf_location: snapshot.shelf_location ?? null,
+      material_type: useMaterialFallback ? "Non-Book" : resolvedType,
+      status: "Available",
+      is_library_use_only: snapshot.is_library_use_only ?? false,
+      notes: notesVal,
+    };
+    if (!useCoverFallback && safeCover) {
+      row.cover_image_url = safeCover;
+    }
+    return row;
   };
 
-  // Re-insert; handle pre-008 enum fallback and duplicate accession number gracefully.
-  let { error } = await supabase.from("books").insert(payload);
-  if (error && isMaterialEnumError(error) && resolvedType !== "Book") {
-    payload.material_type = "Non-Book";
-    payload.notes = encodeMaterialInNotes(resolvedType, cleanNotes);
-    const retry = await supabase.from("books").insert(payload);
-    error = retry.error;
-  }
-  if (error && /duplicate|unique|accession/i.test(error.message)) {
-    payload.accession_number = `${String(payload.accession_number)}-R${getServerNowMs().toString().slice(-4)}`;
-    const retry = await supabase.from("books").insert(payload);
+  let accessionValue: unknown = snapshot.accession_number;
+  let { error } = await supabase.from("books").insert(buildPayload(accessionValue));
+  for (let tries = 0; tries < 3 && error; tries++) {
+    let changed = false;
+    if (!useCoverFallback && isMissingCoverColumnError(error)) {
+      useCoverFallback = true;
+      changed = true;
+    }
+    if (!useMaterialFallback && isMaterialEnumError(error) && resolvedType !== "Book") {
+      useMaterialFallback = true;
+      changed = true;
+    }
+    if (/duplicate|unique|accession/i.test(error.message)) {
+      accessionValue = `${String(snapshot.accession_number)}-R${getServerNowMs().toString().slice(-4)}`;
+      changed = true;
+    }
+    if (!changed) break;
+    const retry = await supabase.from("books").insert(buildPayload(accessionValue));
     error = retry.error;
   }
   if (error) throw error;

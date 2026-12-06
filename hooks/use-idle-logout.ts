@@ -3,8 +3,9 @@
 import { useEffect, useRef } from "react";
 import { getServerNowMs, syncServerClock } from "@/lib/server-clock";
 
-// Log out after 2 minutes of inactivity.
-export const IDLE_TIMEOUT_MS = 2 * 60 * 1000;
+// Log out after 20 minutes of inactivity.
+export const IDLE_TIMEOUT_MINUTES = 20;
+export const IDLE_TIMEOUT_MS = IDLE_TIMEOUT_MINUTES * 60 * 1000;
 
 const LAST_ACTIVITY_KEY = "bcas_last_activity_v2";
 export const LOGOUT_REASON_KEY = "bcas_logout_reason";

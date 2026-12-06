@@ -24,6 +24,8 @@ interface GroupedBarChartCardProps {
   headerRight?: ReactNode;
   summaryItems?: ChartSummaryItem[];
   emptyMessage?: string;
+  emptyHint?: string;
+  heightClass?: string;
   data: object[];
   xAxisKey: string;
   bars: { dataKey: string; fill: string; name: string }[];
@@ -46,6 +48,8 @@ export default function GroupedBarChartCard({
   headerRight,
   summaryItems,
   emptyMessage,
+  emptyHint = "Try selecting a different period from the filter above.",
+  heightClass = "h-56 sm:h-64 min-h-[224px]",
   data,
   xAxisKey,
   bars,
@@ -82,19 +86,19 @@ export default function GroupedBarChartCard({
               }`}
             >
               <p className="text-[11px] font-medium opacity-80 truncate">{item.label}</p>
-              <p className="text-sm sm:text-base font-bold mt-0.5 truncate">{item.value}</p>
+              <p className="text-sm sm:text-base font-bold tabular-nums mt-0.5 truncate">{item.value}</p>
             </div>
           ))}
         </div>
       )}
 
-      <div className="h-56 sm:h-64 relative flex-1 min-h-[224px]">
+      <div className={`${heightClass} relative flex-1`}>
         {!hasAnyValue && emptyMessage ? (
           <div className="h-full flex flex-col items-center justify-center rounded-lg border border-dashed border-slate-200 bg-slate-50/60 px-4 text-center">
             <p className="text-sm font-medium text-slate-600">{emptyMessage}</p>
-            <p className="text-xs text-slate-400 mt-1">
-              Try selecting a different week from the filter above.
-            </p>
+            {emptyHint && (
+              <p className="text-xs text-slate-400 mt-1">{emptyHint}</p>
+            )}
           </div>
         ) : (
           <ResponsiveContainer width="100%" height="100%">

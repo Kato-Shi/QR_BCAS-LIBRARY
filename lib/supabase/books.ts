@@ -9,6 +9,11 @@ import {
   normalizeMaterialType,
   stripMaterialTag,
 } from "@/lib/materials";
+import {
+  encodeCoverInNotes,
+  getSafeCoverImageSrc,
+  isMissingCoverColumnError,
+} from "@/lib/book-covers";
 import type { ActorInfo, Book, BookWithClassification, BookStatus } from "@/lib/types";
 
 const supabase = createClient();
@@ -109,32 +114,64 @@ export async function getLibraryUseOnlyBooks(): Promise<BookWithClassification[]
 
 // ── Write ──────────────────────────────────────────────────────
 
+function buildFallbackNotes(
+  materialType: ReturnType<typeof normalizeMaterialType>,
+  useMaterialTag: boolean,
+  coverUrl: string | null,
+  useCoverTag: boolean,
+  cleanNotes: string | null
+): string | null {
+  let combined = cleanNotes;
+  if (useCoverTag && coverUrl) {
+    combined = encodeCoverInNotes(coverUrl, combined);
+  }
+  if (useMaterialTag && materialType !== "Book") {
+    combined = encodeMaterialInNotes(materialType, combined);
+  }
+  return combined;
+}
+
 export async function createBook(book: BookInsert, actor?: ActorInfo | null): Promise<Book> {
   const resolvedType = normalizeMaterialType(book.material_type);
   const cleanNotes = stripMaterialTag(book.notes);
+  const safeCover = getSafeCoverImageSrc(book.cover_image_url);
 
-  let { data, error } = await supabase
-    .from("books")
-    .insert({
+  let useMaterialFallback = false;
+  let useCoverFallback = false;
+
+  const attemptInsert = async () => {
+    const row: Record<string, unknown> = {
       ...book,
-      material_type: resolvedType,
-      notes: cleanNotes,
-    })
-    .select()
-    .single();
+      material_type: useMaterialFallback ? "Non-Book" : resolvedType,
+      notes: buildFallbackNotes(
+        resolvedType,
+        useMaterialFallback,
+        safeCover,
+        useCoverFallback,
+        cleanNotes
+      ),
+    };
+    if (useCoverFallback) {
+      delete row.cover_image_url;
+    } else if (safeCover !== null || book.cover_image_url !== undefined) {
+      row.cover_image_url = safeCover;
+    }
+    return supabase.from("books").insert(row).select().single();
+  };
 
-  // Pre-008-migration DBs only accept 'Book' | 'Non-Book' on the enum:
-  // fall back cleanly to 'Non-Book' with an encoded [Material: ...] tag in notes.
-  if (error && isMaterialEnumError(error) && resolvedType !== "Book") {
-    const retry = await supabase
-      .from("books")
-      .insert({
-        ...book,
-        material_type: "Non-Book",
-        notes: encodeMaterialInNotes(resolvedType, cleanNotes),
-      })
-      .select()
-      .single();
+  let { data, error } = await attemptInsert();
+  for (let tries = 0; tries < 2 && error; tries++) {
+    let changed = false;
+    if (!useCoverFallback && isMissingCoverColumnError(error)) {
+      useCoverFallback = true;
+      changed = true;
+    }
+    if (!useMaterialFallback && isMaterialEnumError(error) && resolvedType !== "Book") {
+      useMaterialFallback = true;
+      changed = true;
+    }
+    if (!changed) break;
+    const retry = await attemptInsert();
     data = retry.data;
     error = retry.error;
   }
@@ -154,6 +191,7 @@ export async function createBook(book: BookInsert, actor?: ActorInfo | null): Pr
       author: book.author,
       accession_number: book.accession_number,
       material_type: resolvedType,
+      has_cover_image: Boolean(safeCover),
     },
     actor: resolved,
   });
@@ -164,94 +202,106 @@ export async function createBook(book: BookInsert, actor?: ActorInfo | null): Pr
 export async function updateBook(id: string, updates: BookUpdate, actor?: ActorInfo | null): Promise<Book> {
   const serverNow = await ensureServerNow();
 
-  // Preserve existing material tag if caller only updated unrelated fields (e.g. status/notes)
-  let nextMaterialType = updates.material_type
-    ? normalizeMaterialType(updates.material_type)
-    : undefined;
+  // Always inspect current raw row when notes/material/cover may interact with fallback tags
+  let existingRaw: Book | null = null;
   let existingRow: Book | null = null;
-
-  if (!nextMaterialType || updates.notes === undefined) {
-    try {
-      const { data: current } = await supabase
-        .from("books")
-        .select("*")
-        .eq("id", id)
-        .single();
-      if (current) {
-        existingRow = normalizeBookMaterial(current as Book);
-        if (!nextMaterialType) {
-          nextMaterialType = normalizeMaterialType(existingRow.material_type);
-        }
-      }
-    } catch {
-      // proceed with provided updates
+  try {
+    const { data: current } = await supabase
+      .from("books")
+      .select("*")
+      .eq("id", id)
+      .single();
+    if (current) {
+      existingRaw = current as Book;
+      existingRow = normalizeBookMaterial(existingRaw);
     }
+  } catch {
+    // proceed with provided updates
   }
+
+  const nextMaterialType = updates.material_type
+    ? normalizeMaterialType(updates.material_type)
+    : existingRow
+    ? normalizeMaterialType(existingRow.material_type)
+    : "Book";
 
   const nextNotes =
     updates.notes !== undefined
       ? stripMaterialTag(updates.notes)
       : existingRow
       ? existingRow.notes
-      : undefined;
+      : null;
 
-  const payload: Record<string, unknown> = {
-    ...updates,
-    updated_at: serverNow.toISOString(),
-  };
-  if (updates.material_type !== undefined && nextMaterialType) {
-    payload.material_type = nextMaterialType;
-  }
-  if (nextNotes !== undefined) {
-    payload.notes = nextNotes;
-  }
+  const nextCover =
+    updates.cover_image_url !== undefined
+      ? getSafeCoverImageSrc(updates.cover_image_url)
+      : existingRow?.cover_image_url ?? null;
 
-  let { data, error } = await supabase
-    .from("books")
-    .update(payload)
-    .eq("id", id)
-    .select()
-    .single();
+  const hadRawMaterialFallback =
+    existingRaw?.material_type === "Non-Book" &&
+    nextMaterialType !== "Book" &&
+    nextMaterialType !== "Other Material";
+  const hadRawCoverFallback =
+    existingRaw !== null &&
+    !("cover_image_url" in existingRaw);
 
-  // Pre-008-migration enum fallback: store as Non-Book + [Material: ...] tag in notes.
-  if (error && isMaterialEnumError(error) && nextMaterialType && nextMaterialType !== "Book") {
-    const fallbackPayload: Record<string, unknown> = {
-      ...payload,
-      material_type: "Non-Book",
-      notes: encodeMaterialInNotes(nextMaterialType, nextNotes ?? existingRow?.notes ?? null),
+  let useMaterialFallback = hadRawMaterialFallback && updates.material_type === undefined;
+  let useCoverFallback = hadRawCoverFallback;
+
+  const attemptUpdate = async () => {
+    const payload: Record<string, unknown> = {
+      ...updates,
+      updated_at: serverNow.toISOString(),
     };
-    const retry = await supabase
+
+    if (updates.material_type !== undefined || useMaterialFallback) {
+      payload.material_type = useMaterialFallback ? "Non-Book" : nextMaterialType;
+    }
+
+    if (useCoverFallback) {
+      delete payload.cover_image_url;
+    } else if (updates.cover_image_url !== undefined) {
+      payload.cover_image_url = nextCover;
+    }
+
+    if (
+      updates.notes !== undefined ||
+      useMaterialFallback ||
+      (useCoverFallback && updates.cover_image_url !== undefined) ||
+      (useCoverFallback && nextCover)
+    ) {
+      payload.notes = buildFallbackNotes(
+        nextMaterialType,
+        useMaterialFallback,
+        nextCover,
+        useCoverFallback,
+        nextNotes
+      );
+    }
+
+    return supabase
       .from("books")
-      .update(fallbackPayload)
+      .update(payload)
       .eq("id", id)
       .select()
       .single();
+  };
+
+  let { data, error } = await attemptUpdate();
+  for (let tries = 0; tries < 2 && error; tries++) {
+    let changed = false;
+    if (!useCoverFallback && isMissingCoverColumnError(error)) {
+      useCoverFallback = true;
+      changed = true;
+    }
+    if (!useMaterialFallback && isMaterialEnumError(error) && nextMaterialType !== "Book") {
+      useMaterialFallback = true;
+      changed = true;
+    }
+    if (!changed) break;
+    const retry = await attemptUpdate();
     data = retry.data;
     error = retry.error;
-  } else if (
-    !error &&
-    existingRow &&
-    updates.material_type === undefined &&
-    updates.notes !== undefined &&
-    data &&
-    (data as Book).material_type === "Non-Book" &&
-    existingRow.material_type !== "Book" &&
-    existingRow.material_type !== "Other Material"
-  ) {
-    // Keep the fallback material tag intact if only notes were edited on a pre-008 row.
-    const taggedNotes = encodeMaterialInNotes(
-      normalizeMaterialType(existingRow.material_type),
-      nextNotes
-    );
-    const preserve = await supabase
-      .from("books")
-      .update({ notes: taggedNotes, updated_at: serverNow.toISOString() })
-      .eq("id", id)
-      .select()
-      .single();
-    if (!preserve.error && preserve.data) {
-      data = preserve.data;
-    }
   }
 
   if (error) throw error;
@@ -260,12 +310,20 @@ export async function updateBook(id: string, updates: BookUpdate, actor?: ActorI
 
   const resolved = actor ?? (await getCurrentActor().catch(() => null));
   const changedKeys = Object.keys(updates).filter((k) => k !== "updated_at");
+  const safeAuditUpdates: Record<string, unknown> = { ...updates };
+  if ("cover_image_url" in safeAuditUpdates) {
+    safeAuditUpdates.cover_image_url = nextCover ? "[cover image updated]" : null;
+  }
   await logActivity({
     action: "EDIT",
     entity_type: "book",
     entity_id: id,
     description: `Edited ${normalized.material_type.toLowerCase()} "${normalized?.title ?? id}" (changed: ${changedKeys.join(", ") || "—"}).`,
-    metadata: { changed_fields: changedKeys, updates, material_type: normalized.material_type },
+    metadata: {
+      changed_fields: changedKeys,
+      updates: safeAuditUpdates,
+      material_type: normalized.material_type,
+    },
     actor: resolved,
   });
 

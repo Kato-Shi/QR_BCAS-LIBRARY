@@ -8,6 +8,8 @@ export type MaterialType =
   | "Magazine"
   | "Journal"
   | "Newspaper"
+  | "Map"
+  | "Globe"
   | "Thesis"
   | "Other Material"
   | "Non-Book";
@@ -44,6 +46,7 @@ export interface Book {
   status: BookStatus;
   is_library_use_only: boolean;
   notes: string | null;
+  cover_image_url?: string | null;
   created_at: string;
   updated_at: string;
 }
