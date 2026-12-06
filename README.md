@@ -42,3 +42,7 @@ npm run deploy
 ```
 
 > **Note:** Running `npx wrangler deploy` without first running `npm run build:cf` will fail because `.open-next/worker.js` and `.open-next/assets` are generated during the OpenNext build step.
+
+## Update History & Changelog
+
+For a detailed, chronological log of system updates, new features, timeframes, and database migrations, see [`README_UPDATES.md`](./README_UPDATES.md).
