@@ -20,7 +20,7 @@ import {
   LOGOUT_REASON_KEY,
 } from "@/hooks/use-idle-logout";
 import { saveClientSession, readClientSession } from "@/lib/client-session";
-import libraryPhoto from "@/public/assets/aistudio/image_d364d63c.png";
+import libraryPhoto from "@/public/assets/aistudio/b6d2ef03-c00f-4734-90fc-5739936b8031_6ab6b600.jpg";
 import bcasLogo from "@/public/assets/aistudio/pngfind.com-kiss-logo-png-5961706_26a4cb6e.png";
 
 function formatCountdown(totalSeconds: number): string {
