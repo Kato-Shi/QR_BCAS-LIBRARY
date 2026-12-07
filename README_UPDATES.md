@@ -133,20 +133,20 @@ Before the weekly feature sprints began, the foundational platform established c
   - **Collection Insights Row**: Three live panels covering **Collection by Material Type**, **Learning Resources by Grade Division**, and **Shelves & Catalog Health** (shelf assignment %, cover upload %, library-use-only count).
   - **Upgraded Recent Transactions Table**: Segmented status tabs (**All**, **Active**, **Overdue**, **Returned**), cover thumbnails, material/grade/shelf metadata, borrowed & due/returned dates, and semantic status labels.
 
-### 4. Dev Server Cold-Boot Stability Fix & Excel Export Compatibility (`2026-12-06 · 15:43–15:50 PST`)
-- Resolved a cold-container startup hang where `bun install` stalled downloading >235 MB of Cloudflare CLI binaries (`@opennextjs/cloudflare`, `wrangler`, `workerd`, `miniflare`, `@aws-sdk`).
-- Removed `@opennextjs/cloudflare` and `wrangler` from runtime `dependencies` in `package.json` while preserving Cloudflare deploy commands via `npx`, cleaned `next.config.ts` and `tsconfig.json`, tuned `bunfig.toml` (`networkConcurrency = 8`), and regenerated a lean `bun.lock` (441 packages).
-- Updated `strCell` / `numCell` style typing in `lib/reports-excel.ts` (`Omit<CellObject, "value" | "type">`) for `write-excel-file@4.1.7` strict TypeScript compatibility, verifying clean `next build`, ESLint, and live HTTP `200` responses on port `3000`.
+### 4. Build, Lockfile & Cloudflare Workers Deployment Fixes (`2026-12-06 · 15:43–20:46 PST`)
+- Fixed `strCell` / `numCell` style typing in `lib/reports-excel.ts` (`Omit<CellObject, "value" | "type">`) for `write-excel-file@4.1.7` strict TypeScript compatibility, ensuring clean `next build` and ESLint passes.
+- Tuned `bunfig.toml` (`networkConcurrency = 8`), restored `@opennextjs/cloudflare` (`^1.20.17`), `wrangler` (`^4.164.0`), and native `opennextjs-cloudflare build` scripts in `package.json`, and regenerated synced `bun.lock` and `package-lock.json` lockfiles so both local dev server boots and Cloudflare Workers Builds (`npm run build:cf` + `npx wrangler deploy`) complete cleanly.
+- Updated the login page (`/`) background photo to the new BCAS Library shelves interior photograph (`/assets/aistudio/b6d2ef03-c00f-4734-90fc-5739936b8031_6ab6b600.jpg`).
 
-### 5. Weekly Changelog Documentation (`2026-12-06 · 13:38–19:08 PST`)
+### 5. Weekly Changelog Documentation (`2026-12-06 · 13:38–20:47 PST`)
 - Authored and organized `README_UPDATES.md` into weekly sprint logs covering the Pre-Sprint Baseline, **Nov 23 – Nov 28**, **Nov 29 – Dec 5**, and **Dec 6 (Current Week)**, cross-referenced from `README.md`.
 
 ### Files Updated in Week 3
 - `supabase/migrations/011_shelf_locations.sql`, `supabase/migrations/012_book_grade_level.sql`
 - `lib/supabase/shelf-locations.ts`, `lib/supabase/index.ts`, `lib/grade-levels.ts`, `lib/materials.ts`, `lib/types.ts`, `lib/supabase/books.ts`, `lib/supabase/archive.ts`, `lib/reports-excel.ts`
 - `components/settings/shelf-locations-manager.tsx`, `components/dashboard/circulation-chart-panel.tsx`, `components/dashboard/collection-insights-row.tsx`
-- `app/user/page.tsx`, `app/user/layout.tsx`, `app/user/settings/page.tsx`, `app/user/books/page.tsx`, `app/user/learning-resources/page.tsx`
-- `package.json`, `bunfig.toml`, `bun.lock`, `next.config.ts`, `tsconfig.json`, `README.md`, `README_UPDATES.md`
+- `app/page.tsx`, `app/user/page.tsx`, `app/user/layout.tsx`, `app/user/settings/page.tsx`, `app/user/books/page.tsx`, `app/user/learning-resources/page.tsx`
+- `package.json`, `package-lock.json`, `bunfig.toml`, `bun.lock`, `next.config.ts`, `tsconfig.json`, `README.md`, `README_UPDATES.md`
 
 ---
 
